@@ -270,8 +270,15 @@
       .forEach((value) => notes.push(value));
     return [...new Set(notes)].join(', ');
   };
-  const labNameOf = (row) => String(row.displayName || '').replace(/^\s*채혈\s*[:：]\s*/, '').split(/\s*\/\s*/)
-    .map((part) => part.trim()).filter((part) => part && !HANDLING.test(part)).join(' / ');
+  // 항목명에서 채혈 지시(지혈 오래 등)는 특이사항으로 보내고 검사명만 남긴다.
+  // "혈검 (CRP, CBC) - 지혈 오래하기" 처럼 하이픈으로 붙여 쓰는 경우도 있다.
+  // 검사명까지 지워지면 원문을 그대로 보여준다. 검사 항목이 사라지는 것보다 낫다.
+  const labNameOf = (row) => {
+    const raw = String(row.displayName || '').replace(/^\s*채혈\s*[:：]\s*/, '');
+    const kept = raw.split(/\s*(?:\/|\s[-–—]\s)\s*/)
+      .map((part) => part.trim()).filter((part) => part && !(HANDLING.test(part) && !LAB.test(part))).join(' / ');
+    return kept || raw.trim();
+  };
 
   const breedOf = (patient = {}) => {
     const breed = patient.breedName || patient.breedLabel || patient.breedDisplayName ||
@@ -1370,7 +1377,7 @@
       '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
       '<span class="vsp-brand">VETSYNC</span>' +
       '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.6.8</span>' +
+      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.6.9</span>' +
       '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
       '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
       '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';

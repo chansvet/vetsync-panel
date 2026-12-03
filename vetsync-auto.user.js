@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VetSync 처치표 자동 열기
 // @namespace    https://github.com/chansvet
-// @version      2.6.8
+// @version      2.6.9
 // @description  VetSync 화면에 채혈·주사 목록 버튼을 추가합니다. 조회만 하고 차트는 수정하지 않습니다.
 // @match        https://vetsync4.vetu1.com/*
 // @run-at       document-start
@@ -1311,8 +1311,12 @@
     .forEach((value) => notes.push(value));
     return [...new Set(notes)].join(', ');
     };
-    const labNameOf = (row) => String(row.displayName || '').replace(/^\s*채혈\s*[:：]\s*/, '').split(/\s*\/\s*/)
-    .map((part) => part.trim()).filter((part) => part && !HANDLING.test(part)).join(' / ');
+    const labNameOf = (row) => {
+    const raw = String(row.displayName || '').replace(/^\s*채혈\s*[:：]\s*/, '');
+    const kept = raw.split(/\s*(?:\/|\s[-–—]\s)\s*/)
+    .map((part) => part.trim()).filter((part) => part && !(HANDLING.test(part) && !LAB.test(part))).join(' / ');
+    return kept || raw.trim();
+    };
     const breedOf = (patient = {}) => {
     const breed = patient.breedName || patient.breedLabel || patient.breedDisplayName ||
     patient.speciesBreed || patient.breed;
@@ -2373,7 +2377,7 @@
     '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
     '<span class="vsp-brand">VETSYNC</span>' +
     '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.6.8</span>' +
+    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.6.9</span>' +
     '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
     '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
     '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';

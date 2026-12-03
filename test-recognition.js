@@ -6,11 +6,11 @@ const vm = require('vm');
 let source = fs.readFileSync('vetsync-panel.src.js', 'utf8');
 const tail = /\n  if \(!location\.hostname\.endsWith\('vetsync4\.vetu1\.com'\)\) \{[\s\S]*?\n  \}\n\}\)\(\);\s*$/;
 assert.match(source, tail, '실행부를 찾지 못했다');
-source = source.replace(tail, '\n  globalThis.__r = { isInjection, isLabAtDraw };\n})();\n');
+source = source.replace(tail, '\n  globalThis.__r = { isInjection, isLabAtDraw, labNameOf, noteOf };\n})();\n');
 const context = { location: { href: 'https://vetsync4.vetu1.com/', hostname: 'vetsync4.vetu1.com' } };
 vm.createContext(context);
 vm.runInContext(source, context);
-const { isInjection, isLabAtDraw } = context.__r;
+const { isInjection, isLabAtDraw, labNameOf, noteOf } = context.__r;
 const lab = (name) => isLabAtDraw({ displayName: name, cells: [{ hourSlot: 9, status: 'PLANNED' }] });
 
 // 주사로 잡아야 하는 것
@@ -30,5 +30,12 @@ const lab = (name) => isLabAtDraw({ displayName: name, cells: [{ hourSlot: 9, st
   .forEach((n) => assert.ok(lab(n), '채혈이어야 함: ' + n));
 ['바로박체크 (ml, 양상)', '흉부방사선']
   .forEach((n) => assert.ok(!lab(n), '채혈 목록이 아님: ' + n));
+
+// 채혈 지시가 붙어도 검사명이 사라지면 안 된다 (2026-12-03 맥스)
+const maxRow = { displayName: '혈검 (CRP, CBC) - 지혈 오래하기', instructionText: null };
+assert.strictEqual(labNameOf(maxRow), '혈검 (CRP, CBC)');
+assert.match(noteOf(maxRow), /지혈/);
+assert.strictEqual(labNameOf({ displayName: '혈검 CBC CRP/지혈오래' }), '혈검 CBC CRP');
+assert.strictEqual(labNameOf({ displayName: 'CBC 팔 채혈, 지혈 오래' }), 'CBC 팔 채혈, 지혈 오래');
 
 console.log('recognition ok');
