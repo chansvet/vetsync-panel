@@ -41,6 +41,8 @@ source = source.slice(0, source.lastIndexOf("  if (!location.hostname.endsWith")
     page.on('pageerror', (error) => errors.push(error.message));
     await page.route('https://**/*', (route) => route.abort());
     await page.goto('http://127.0.0.1:' + server.address().port);
+    // 시간 칩은 누를 때마다 켜고 끈다. 빈 키는 '전체'다.
+    const pickTime = (key) => page.locator('[data-time-chip="' + key + '"]').click();
     assert.ok(await page.locator('#vsp-undo-review').isDisabled());
     assert.ok(await page.locator('#vsp-redo-review').isDisabled());
     await page.getByRole('button', {name:'역가 설정',exact:true}).click();
@@ -65,17 +67,18 @@ source = source.slice(0, source.lastIndexOf("  if (!location.hostname.endsWith")
     await page.getByRole('button', {name:'저장',exact:true}).click();
     assert.equal(await page.locator('[data-ready-confirm]').count(), 1);
     assert.equal(await page.locator('[data-change-prepared]').isChecked(), false);
-    await page.locator('#vsp-time').selectOption('오늘|17');
+    await pickTime('오늘|17');
     await page.locator('[data-change-prepared]').check();
     const preparedArchive = await page.evaluate(() => localStorage.getItem(Object.keys(localStorage).find((key) => key.startsWith('vetsync-preparation-archive-v1:'))));
     const archivedItems = Object.values(JSON.parse(preparedArchive)).filter((record) => record.item);
     assert.equal(archivedItems.length, 2);
     assert.ok(archivedItems.every((record) => record.item.calculation.text === '0.73 mL'));
     assert.ok(await page.getByRole('checkbox', {name:'테스트 환자 주사 준비 완료'}).isChecked());
-    await page.locator('#vsp-time').selectOption('내일|9');
+    await pickTime('오늘|17');
+    await pickTime('내일|9');
     assert.ok(await page.locator('[data-change-prepared]').isChecked());
     assert.equal(await page.locator('.vsp-ready-prepared').count(), 1);
-    await page.locator('#vsp-time').selectOption('');
+    await pickTime('');
     await page.reload();
     assert.ok(await page.locator('[data-change-prepared]').isChecked());
     await page.getByRole('button', {name:'역가 설정',exact:true}).click();
@@ -96,12 +99,12 @@ source = source.slice(0, source.lastIndexOf("  if (!location.hostname.endsWith")
     await page.locator('#vsp-redo-review').click();
     assert.equal(await page.locator('[data-ready-confirm]').count(), 0);
     await page.locator('#vsp-undo-review').click();
-    await page.locator('#vsp-time').selectOption('오늘|17');
+    await pickTime('오늘|17');
     const readsBefore = await page.evaluate(() => window.__testInjectionReads);
     await page.locator('#vsp-accept').click();
     assert.equal(await page.evaluate(() => window.__testInjectionReads), readsBefore);
     assert.equal(await page.locator('[data-ready-confirm]').count(), 0);
-    await page.locator('#vsp-time').selectOption('');
+    await pickTime('');
     assert.equal(await page.locator('[data-ready-confirm]').count(), 0);
     await page.reload();
     assert.equal(await page.locator('[data-ready-confirm]').count(), 0);
@@ -135,13 +138,40 @@ source = source.slice(0, source.lastIndexOf("  if (!location.hostname.endsWith")
     assert.match(await page.locator('.vsp-patient-title').innerText(), /5.2 kg/);
     assert.doesNotMatch(await page.locator('.vsp-patient-title').innerText(), /\b5 kg/);
     assert.match(await page.locator('.vsp-treatment').innerText(), /0.76 mL/);
-    assert.equal((await page.locator('.vsp-treatment').innerText()).match(/0.76 mL/g).length, 1);
+    assert.equal((await page.locator('.vsp-treatment-content').innerText()).match(/0.76 mL/g).length, 1);
+    // 뽑은 뒤 바뀐 내용은 변경 행에 적는다.
+    assert.match(await page.locator('.vsp-change-what').innerText(), /체중 5→5\.2 kg, 0\.73 mL→0\.76 mL/);
+    assert.match(await page.locator('.vsp-change-summary').innerText(), /체중 5→5\.2 kg/);
     assert.equal(await page.locator('.vsp-ready-now').count(), 0);
     assert.equal(await page.locator('.vsp-treatment-content strong').first().evaluate((el) => getComputedStyle(el).color), 'rgb(37, 54, 50)');
-    assert.doesNotMatch(await page.locator('.vsp-treatment').innerText(), /0.73 mL|→/);
+    assert.doesNotMatch(await page.locator('.vsp-treatment-content').innerText(), /0.73 mL|→/);
     assert.equal(await page.locator('.vsp-treatment s,.vsp-treatment [style*="line-through"],.vsp-patient-title [style*="line-through"]').count(), 0);
     assert.ok(await page.getByRole('checkbox', {name:'테스트 환자 주사 준비 완료'}).isChecked());
     assert.equal(await page.locator('[data-change-prepared]').isChecked(), false);
+    // 여러 시간 선택과 시간별 체크
+    const patientBox = page.getByRole('checkbox', {name:'테스트 환자 주사 준비 완료'});
+    if (await page.locator('#vsp-accept').count()) await page.locator('#vsp-accept').click();
+    await patientBox.uncheck();
+    await pickTime('오늘|17');
+    assert.match(await page.locator('.vsp-time-note').innerText(), /17시 주사만 보는 중/);
+    await patientBox.check();
+    assert.ok(await patientBox.isChecked());
+    await pickTime('');
+    assert.equal(await patientBox.isChecked(), false);
+    assert.match(await page.locator('.vsp-partial-ready').innerText(), /17시 것만 뽑음/);
+    await pickTime('내일|9');
+    assert.equal(await patientBox.isChecked(), false);
+    await pickTime('오늘|17');
+    assert.equal(await page.locator('[data-time-chip][aria-pressed="true"]').count(), 2);
+    await patientBox.check();
+    await pickTime('');
+    assert.ok(await patientBox.isChecked());
+    assert.equal(await page.locator('.vsp-partial-ready').count(), 0);
+    // 인계 메모는 새로고침 뒤에도 남는다.
+    await page.getByRole('textbox', {name:'테스트 환자 인계 메모'}).fill('밥 반만 먹음');
+    await page.reload();
+    assert.equal(await page.getByRole('textbox', {name:'테스트 환자 인계 메모'}).inputValue(), '밥 반만 먹음');
+    await page.getByRole('button', {name:'역가 설정',exact:true}).click();
     for (const width of [320,390,1024]) {
       await page.setViewportSize({width,height:844});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Stock controls fit at ' + width);

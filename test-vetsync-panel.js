@@ -5,7 +5,7 @@ const vm = require('vm');
 let source = fs.readFileSync('vetsync-panel.src.js', 'utf8');
 source = source.replace(
   "  if (!location.hostname.endsWith('vetsync4.vetu1.com')) {\n    alert('VetSync 화면에서 눌러주세요.');\n  } else if (window.__VETSYNC_BUTTON) {\n    mountButton();\n    // 화면이 다시 그려지면서 버튼이 사라질 수 있으므로 주기적으로 확인한다\n    setInterval(mountButton, 3000);\n  } else {\n    open();\n  }",
-  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady };'
+  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, togglePatientReady, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady };'
 );
 const context = {};
 vm.createContext(context);
@@ -165,7 +165,8 @@ assert.strictEqual(cancelledChange.normal[0].updated, true);
 const cancelledChangeHtml = context.__test.render([{ heading: '주사', groups: cancelledChange.normal }]);
 assert.match(cancelledChangeHtml, /제외: 내일 9시/);
 assert.doesNotMatch(cancelledChangeHtml, /내일 9시<\/u> 취소|마지막 시간 취소/);
-assert.strictEqual((cancelledChangeHtml.match(/내일 9시/g) || []).length, 1);
+assert.match(cancelledChangeHtml, /vsp-change-summary[^>]*>변경: SAM 내일 9시 제외</);
+assert.strictEqual((cancelledChangeHtml.replace(/<div class="vsp-change-summary"[^>]*>.*?<\/div>/, '').match(/내일 9시/g) || []).length, 1);
 
 const reviewText = context.__test.asText([{ heading: '주사', reviewNote: '이전 확인 15:03 → 현재 확인 16:12', groups: [] }]);
 assert.ok(reviewText.includes('이전 확인 15:03 → 현재 확인 16:12'));
@@ -265,9 +266,13 @@ readyHtml = context.__test.render(readyView.display, 'inj');
 assert.match(readyHtml, /data-patient-ready="ready" checked/);
 assert.doesNotMatch(readyHtml, /vsp-treatment-prepared/);
 assert.match(readyHtml, /data-ready-confirm/);
-assert.doesNotMatch(readyHtml, /0\.50 mL|vsp-ready-before|line-through/);
+// 이전 값은 변경 요약과 변경 행 설명에만 나온다.
+assert.match(readyHtml, /vsp-change-what[^>]*>17시: 0\.50 mL→0\.70 mL</);
+assert.doesNotMatch(readyHtml.replace(/<div class="vsp-change-summary"[^>]*>.*?<\/div>/, '')
+  .replace(/<span class="vsp-change-what"[^>]*>.*?<\/span>/g, ''), /0\.50 mL|vsp-ready-before|line-through/);
 assert.match(readyHtml, /0.70 mL/);
-assert.strictEqual((readyHtml.match(/0.70 mL/g) || []).length, 1);
+assert.strictEqual((readyHtml.replace(/<div class="vsp-change-summary"[^>]*>.*?<\/div>/, '')
+  .replace(/<span class="vsp-change-what"[^>]*>.*?<\/span>/g, '').match(/0.70 mL/g) || []).length, 1);
 assert.doesNotMatch(readyHtml, /vsp-ready-now/);
 assert.strictEqual(readyView.snapshot.patients.ready.items[0].times.length, 1);
 assert.strictEqual(readySections.snapshot.patients.ready.items[0].times.length, 2);
@@ -411,6 +416,91 @@ for (let n = 0; n < 12; n++) assert.ok(context.__test.saveInjectionReview('2026-
 assert.strictEqual(context.__test.loadReviewHistory('2026-10-07').length, 10);
 assert.strictEqual(context.__test.loadReviewState('2026-10-07').redo.length, 0);
 assert.match(context.__test.toHtml('이름 "테스트"'), /&quot;테스트&quot;/);
+
+// 여러 시간 선택: 고른 시간 주사만 보이고, 체크는 고른 시간에만 걸린다.
+const tidSnapshot = { checkedAt: '2026-10-07T07:00:00Z', patients: {
+  tid: patient('세시간', false, [item('SAM', '22mpk', 'IV', [['오늘', 17, 17], ['오늘', 21, 21], ['내일', 1, 101], ['내일', 9, 109]], {
+    calculation: { volume: .5, text: '0.50 mL', basis: '22 mpk · 150 mg/mL' },
+  })]),
+} };
+tidSnapshot.patients.tid.pid = 'tid';
+const tidSections = [{ heading: '주사', groups: [] }];
+tidSections.snapshot = tidSnapshot;
+tidSections.previousSnapshot = JSON.parse(JSON.stringify(tidSnapshot));
+tidSections.states = {};
+const picked = ['오늘|17', '내일|1', '내일|9'];
+const pickedView = context.__test.injectionDisplay(tidSections, picked, {});
+assert.deepStrictEqual([...pickedView.display[0].groups[0].preparationRows[0].item.times.map((t) => t.hour)], [17, 1, 9]);
+assert.strictEqual(pickedView.display[0].groups[0].prepared, false);
+// 17시·1시·9시 것만 뽑았다고 기록된 상태
+const tidEntries = context.__test.preparationEntries(JSON.parse(JSON.stringify(tidSnapshot)));
+const scoped = Object.fromEntries(tidEntries.filter((entry) => picked.includes(entry.time.tag + '|' + entry.time.hour))
+  .map((entry) => [entry.id, JSON.parse(JSON.stringify({ ...entry, patient: { ...entry.patient, items: [] } }))]));
+scoped['@patient:tid'] = { pid: 'tid', completed: true, times: picked, patient: { name: '세시간', items: [] } };
+const scopedSame = context.__test.injectionDisplay(tidSections, picked, scoped).display[0].groups[0];
+assert.strictEqual(scopedSame.prepared, true);
+assert.strictEqual(scopedSame.preparedTimes, '');
+const scopedSubset = context.__test.injectionDisplay(tidSections, ['내일|9'], scoped).display[0].groups[0];
+assert.strictEqual(scopedSubset.prepared, true);
+const scopedAll = context.__test.injectionDisplay(tidSections, [], scoped);
+const scopedAllGroup = scopedAll.display[0].groups[0];
+assert.strictEqual(scopedAllGroup.prepared, false);
+assert.strictEqual(scopedAllGroup.preparedTimes, '17시·내일 1시·내일 9시');
+const scopedAllHtml = context.__test.render(scopedAll.display, 'inj');
+assert.match(scopedAllHtml, /data-patient-ready="tid" aria-label/);
+assert.match(scopedAllHtml, /vsp-partial-ready[^>]*>17시·내일 1시·내일 9시 것만 뽑음</);
+// 뽑지 않은 21시는 '뽑은 뒤 추가'로 잘못 잡히지 않는다.
+assert.doesNotMatch(scopedAllHtml, /data-ready-confirm/);
+const onlyOther = context.__test.injectionDisplay(tidSections, ['오늘|21'], scoped).display[0].groups[0];
+assert.strictEqual(onlyOther.prepared, false);
+assert.strictEqual(onlyOther.preparedTimes, '17시·내일 1시·내일 9시');
+// 전체 변경 확인을 눌러도 뽑지 않은 21시가 준비된 것으로 바뀌지 않는다.
+const ackScoped = context.__test.acknowledgePrepared(scopedAll, scoped);
+assert.ok(!Object.keys(ackScoped).some((key) => key.includes('오늘|21')));
+assert.match(context.__test.asText(scopedAll.display), /\[17시·내일 1시·내일 9시 것만 뽑음\]/);
+// 뽑은 뒤 9시가 제외되면 무엇이 바뀌었는지 적는다.
+const skippedNine = JSON.parse(JSON.stringify(tidSections));
+Object.assign(skippedNine, { snapshot: JSON.parse(JSON.stringify(tidSnapshot)), previousSnapshot: tidSections.previousSnapshot, states: {} });
+skippedNine.snapshot.patients.tid.items[0].times[3].cancelled = true;
+skippedNine[0].groups = context.__test.compareSnapshot(skippedNine.snapshot, skippedNine.previousSnapshot, {}).normal;
+const skippedHtml = context.__test.render(context.__test.injectionDisplay(skippedNine, picked, scoped).display, 'inj');
+assert.match(skippedHtml, /vsp-change-what[^>]*>내일 9시: 뽑은 뒤 제외</);
+assert.match(skippedHtml, /vsp-change-summary[^>]*>변경: SAM 내일 9시 제외</);
+// 선택하지 않은 시간의 변경은 따로 알려준다.
+const otherHtml = context.__test.render(context.__test.injectionDisplay(skippedNine, ['오늘|21'], scoped).display, 'inj');
+assert.match(otherHtml, /선택 안 한 시간 변경: SAM 내일 9시 제외/);
+
+// 체크 켜고 끄기: 고른 시간만 기록하고, 전체로 돌아가면 체크가 풀린 채 뽑은 시간을 알려준다.
+const tidFresh = context.__test.injectionDisplay(tidSections, [], {});
+const tidPatient = tidSnapshot.patients.tid;
+let toggled = context.__test.togglePatientReady({}, 'tid', picked, true, tidFresh.entries.values(), tidPatient, 'T');
+assert.deepStrictEqual([...toggled['@patient:tid'].times], picked);
+assert.strictEqual(Object.keys(toggled).filter((key) => key !== '@patient:tid').length, 3);
+assert.strictEqual(context.__test.injectionDisplay(tidSections, [], toggled).display[0].groups[0].preparedTimes, '17시·내일 1시·내일 9시');
+toggled = context.__test.togglePatientReady(toggled, 'tid', ['오늘|21'], true, tidFresh.entries.values(), tidPatient, 'T');
+assert.strictEqual(toggled['@patient:tid'].times, undefined);
+assert.strictEqual(context.__test.injectionDisplay(tidSections, [], toggled).display[0].groups[0].prepared, true);
+toggled = context.__test.togglePatientReady(toggled, 'tid', ['내일|1'], false, tidFresh.entries.values(), tidPatient, 'T');
+assert.deepStrictEqual([...toggled['@patient:tid'].times], ['오늘|17', '오늘|21', '내일|9']);
+assert.ok(!Object.keys(toggled).some((key) => key.includes('내일|1')));
+toggled = context.__test.togglePatientReady(toggled, 'tid', [], false, tidFresh.entries.values(), tidPatient, 'T');
+assert.strictEqual(Object.keys(toggled).length, 0);
+
+// 체중·주사제 변화 요약
+const before = { patients: { w: { ...patient('체중', false, [
+  item('SAM', '22mpk', 'IV', [['오늘', 17, 17]], { calculation: { volume: .5, text: '0.50 mL' } }),
+  item('Famo', '1mpk', 'IV', [['오늘', 21, 21]]),
+]), weight: '5 kg' } } };
+const after = { patients: { w: { ...patient('체중', false, [
+  item('SAM', '20mpk', 'SC', [['오늘', 17, 17], ['내일', 9, 109]], { calculation: { volume: .6, text: '0.60 mL' } }),
+  item('Cerenia', '1mpk', 'SC', [['오늘', 18, 18]]),
+]), weight: '6 kg' } } };
+const weightDrug = context.__test.compareSnapshot(after, before, {}).normal[0].changeSummary;
+assert.deepStrictEqual([...weightDrug], ['체중 5→6 kg', 'SAM 용량 22mpk→20mpk, 0.50 mL→0.60 mL, 경로 IV→SC, 내일 9시 추가',
+  'Cerenia 추가 (18시)', 'Famo 삭제']);
+// 메모는 복사 글에 함께 들어간다.
+assert.match(context.__test.asText([{ heading: '주사', groups: [{ title: '뽀삐 (5 kg)', cage: 'A1', body: ['SAM'], memo: '밥 안 먹음\n구토 1회' }] }]),
+  /뽀삐 \(5 kg\) A1\n  메모: 밥 안 먹음 \/ 구토 1회\n  SAM/);
 
 context.__test.yesterdayWeights('2026-09-12', ['previous-weight']).then((weights) => {
   assert.strictEqual(weights.get('previous-weight'), '5.15 kg');

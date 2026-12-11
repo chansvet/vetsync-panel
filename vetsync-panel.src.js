@@ -524,6 +524,50 @@
   const addedLabel = () => A0 + '추가' + A1;
   const deletedLabel = () => D0 + '삭제' + D1;
   const plainTimeLabel = (t) => (t.tag === '내일' ? '내일 ' : '') + t.hour + '시';
+  // 시간 키('오늘|17')를 화면 표기와 정렬 순서로 바꾼다.
+  const keyTime = (key) => {
+    const [tag, hour] = String(key).split('|');
+    return { tag, hour: Number(hour), order: (tag === '내일' ? 100 : 0) + Number(hour) };
+  };
+  const keyTimesText = (keys) => [...keys].map(keyTime).sort((a, b) => a.order - b.order).map(plainTimeLabel).join('·');
+  const selectionList = (selected) => Array.isArray(selected) ? selected : (selected ? [selected] : []);
+  const inSelection = (selected, time) => {
+    const list = selectionList(selected);
+    return !list.length || list.includes(timeKey(time));
+  };
+  const weightNumber = (weight) => String(weight || '').replace(/\s*kg$/i, '');
+  const realWeight = (weight) => /^\d+(?:\.\d+)?\s*kg$/i.test(String(weight || ''));
+  // 같은 약 두 버전 사이에서 바뀐 점을 짧은 말로 적는다. 시간 변화는 따로 적는다.
+  const itemDiffParts = (prev, item, withWeight = false) => {
+    const parts = [];
+    if (withWeight && realWeight(prev.patientWeight) && realWeight(item.patientWeight) && prev.patientWeight !== item.patientWeight) {
+      parts.push('체중 ' + weightNumber(prev.patientWeight) + '→' + item.patientWeight);
+    }
+    if ((prev.dose || '') !== (item.dose || '')) parts.push('용량 ' + (prev.dose || '미기재') + '→' + (item.dose || '미기재'));
+    const before = prev.calculation?.text || '', after = item.calculation?.text || '';
+    if (before !== after && (before || after)) parts.push((before || '계산 없음') + '→' + (after || '계산 없음'));
+    if ((prev.route || '') !== (item.route || '')) parts.push('경로 ' + (prev.route || '미기재') + '→' + (item.route || '미기재'));
+    if ((prev.dilution?.label || '') !== (item.dilution?.label || '')) {
+      parts.push('희석 ' + (prev.dilution?.label || '없음') + '→' + (item.dilution?.label || '없음'));
+    }
+    if ((prev.note || '') !== (item.note || '') || (prev.instruction || '') !== (item.instruction || '')) parts.push('지시 변경');
+    return parts;
+  };
+  const timeDiffParts = (prev, item) => {
+    const oldBy = new Map(prev.times.map((t) => [timeKey(t), t]));
+    const nowBy = new Map(item.times.map((t) => [timeKey(t), t]));
+    const pick = (list) => list.sort((a, b) => a.order - b.order).map(plainTimeLabel).join('·');
+    const added = item.times.filter((t) => !t.cancelled && !oldBy.has(timeKey(t)));
+    const resumed = item.times.filter((t) => !t.cancelled && oldBy.get(timeKey(t))?.cancelled);
+    const skipped = item.times.filter((t) => t.cancelled && !oldBy.get(timeKey(t))?.cancelled);
+    const gone = prev.times.filter((t) => !t.cancelled && !nowBy.has(timeKey(t)));
+    return [
+      added.length ? pick(added) + ' 추가' : '',
+      resumed.length ? pick(resumed) + ' 재개' : '',
+      skipped.length ? pick(skipped) + ' 제외' : '',
+      gone.length ? pick(gone) + ' 빠짐' : '',
+    ].filter(Boolean);
+  };
   const excluded = (times) => G0 + '제외: ' + times.map(plainTimeLabel).join(', ') + G1;
   const excludedCancelled = (times) => G0 + cancelled('제외: ' + times.map(plainTimeLabel).join(', ')) + G1;
   const orderedTimeText = (times, item) => [...times].sort((a, b) => a.order - b.order)
@@ -780,6 +824,8 @@
       else if (extended) { status = '연장'; events += 1; patientKinds.status = true; }
       else if (discharged) { status = '퇴원'; events += 1; patientKinds.status = true; }
       if (weightChanged) { events += 1; patientKinds.changed = true; }
+      const summary = [];
+      if (weightChanged) summary.push('체중 ' + weightNumber(oldChartWeight) + '→' + nowChartWeight);
 
       const currentItems = now ? now.items : [];
       const oldItems = old ? old.items : [];
@@ -794,6 +840,12 @@
         if (changed) {
           events += 1;
           patientKinds[prev ? 'changed' : 'added'] = true;
+          const active = item.times.filter((t) => !t.cancelled);
+          if (!prev) summary.push(item.drug + ' 추가' + (active.length ? ' (' + active.map(plainTimeLabel).join('·') + ')' : ''));
+          else {
+            const parts = [...itemDiffParts(prev, item), ...timeDiffParts(prev, item)];
+            if (parts.length) summary.push(item.drug + ' ' + parts.join(', '));
+          }
         }
         const line = changedItem(item, prev, prev ? 'changed' : 'added');
         (item.conditional ? conds : lines).push(line);
@@ -804,6 +856,7 @@
         if (!item.times.some((time) => !time.cancelled)) return;
         events += 1;
         patientKinds.removed = true;
+        summary.push(item.drug + ' 삭제');
         const line = changedItem(item, null, 'removed');
         (item.conditional ? conds : lines).push(line);
         (item.conditional ? condItems : lineItems).push({ item, removed: true });
@@ -817,13 +870,14 @@
         updated,
         title, pid: p.pid, weight: p.weight, previousWeight: weightChanged ? old.weight : '',
         manualWeightNeeded: !!now?.manualWeightNeeded, manualWeight: now?.manualWeight || '', cage: p.cage, status,
-        sortName: p.name, sortCage: p.cage, body: lines, preparationRows: lineItems, note: '',
+        sortName: p.name, sortCage: p.cage, body: lines, preparationRows: lineItems, note: '', changeSummary: summary,
       });
       if (conds.length) cond.push({
         updated: updated && !lines.length,
         title, pid: p.pid, weight: p.weight, previousWeight: weightChanged ? old.weight : '',
         manualWeightNeeded: !!now?.manualWeightNeeded, manualWeight: now?.manualWeight || '', cage: p.cage, status,
         sortName: p.name, sortCage: p.cage, body: conds, preparationRows: condItems, note: '',
+        changeSummary: lines.length ? [] : summary,
       });
     });
     return { normal, cond, changes: changedPatients, changeKinds };
@@ -831,6 +885,24 @@
 
   const baselineKey = (date) => INJ_BASELINE + currentHospitalId() + ':' + date;
   const readyKey = (date) => 'vetsync-prepared-v1:' + currentHospitalId() + ':' + date;
+  // 인계 메모는 날짜와 무관하게 환자별로 이 브라우저에 남긴다. 7일 지난 메모는 지운다.
+  const memoKey = () => 'vetsync-handoff-memo-v1:' + currentHospitalId();
+  const loadMemos = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(memoKey()) || '{}');
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+      const limit = Date.now() - 7 * 24 * 3600 * 1000;
+      return Object.fromEntries(Object.entries(saved).filter(([, memo]) =>
+        memo && typeof memo.text === 'string' && memo.text && new Date(memo.at).getTime() > limit));
+    } catch (_) { return {}; }
+  };
+  const saveMemo = (pid, text) => {
+    const memos = loadMemos();
+    if (String(text).trim()) memos[pid] = { text: String(text), at: new Date().toISOString() };
+    else delete memos[pid];
+    try { localStorage.setItem(memoKey(), JSON.stringify(memos)); return memos[pid] || null; }
+    catch (_) { return false; }
+  };
   const preparationArchiveKey = (date) => 'vetsync-preparation-archive-v1:' + currentHospitalId() + ':' + date;
   const loadPreparationArchive = (date) => {
     try { return JSON.parse(localStorage.getItem(preparationArchiveKey(date)) || localStorage.getItem(readyKey(date)) || '{}'); }
@@ -862,6 +934,41 @@
     catch (_) { return false; }
   };
   const patientReadyKey = (pid) => '@patient:' + pid;
+  // 환자 체크가 어느 시간까지 덮는지: null(체크 없음), 'all'(전체 시간), Set(고른 시간만).
+  const preparedScope = (records, pid) => {
+    const record = records[patientReadyKey(pid)];
+    if (!record?.completed) return null;
+    return Array.isArray(record.times) ? new Set(record.times) : 'all';
+  };
+  const scopeCovers = (scope, time) => scope === 'all' || !!(scope && scope.has(timeKey(time)));
+  // 환자 체크를 켜거나 끈다. 시간을 골랐으면 그 시간 기록만 새로 쓰거나 지우고 다른 시간 체크는 그대로 둔다.
+  const togglePatientReady = (records, pid, selected, checked, entries, patient, preparedAt = new Date().toISOString()) => {
+    const next = { ...records };
+    const chosen = selectionList(selected);
+    const inSel = (time) => inSelection(chosen, time);
+    const scope = preparedScope(next, pid);
+    const prior = next[patientReadyKey(pid)];
+    Object.keys(next).filter((key) => next[key].pid === pid && key !== patientReadyKey(pid) &&
+      (!chosen.length || !next[key].time || inSel(next[key].time))).forEach((key) => delete next[key]);
+    if (!chosen.length) delete next[patientReadyKey(pid)];
+    const own = [...entries].filter((entry) => entry.pid === pid && !entry.time.cancelled && !entry.item.conditional);
+    const activeKeys = [...new Set(own.map((entry) => timeKey(entry.time)))];
+    if (checked) {
+      if (!patient) return null;
+      const times = !chosen.length || scope === 'all' ? null : [...new Set([...(scope instanceof Set ? scope : []), ...chosen])];
+      next[patientReadyKey(pid)] = { pid, patient: { ...patient, items: [] }, completed: true, preparedAt,
+        ...(times && activeKeys.some((key) => !times.includes(key)) ? { times } : {}) };
+      own.filter((entry) => inSel(entry.time)).forEach((entry) => {
+        next[entry.id] = { pid, patient: { ...entry.patient, items: [] },
+          item: { ...entry.item, times: [entry.time] }, time: entry.time, signature: entry.signature, preparedAt };
+      });
+    } else if (chosen.length && scope) {
+      const left = (scope === 'all' ? activeKeys : [...scope]).filter((key) => !chosen.includes(key));
+      if (left.length) next[patientReadyKey(pid)] = { ...prior, times: left };
+      else delete next[patientReadyKey(pid)];
+    }
+    return next;
+  };
   const isPatientReady = (pid, records, entries) => {
     if (records[patientReadyKey(pid)]?.completed) return true;
     const active = [...entries.values()].filter((entry) => entry.pid === pid && !entry.time.cancelled && !entry.item.conditional);
@@ -927,6 +1034,7 @@
     return next;
   };
   function injectionDisplay(sections, selectedTime, records, completedChanges = {}) {
+    const selected = selectionList(selectedTime);
     const current = filterInjectionSnapshot(sections.snapshot, '');
     const previous = filterInjectionSnapshot(sections.previousSnapshot, '');
     const entries = new Map(preparationEntries(current).map((entry) => [entry.id, entry]));
@@ -943,7 +1051,7 @@
     const select = (snapshot) => {
       Object.entries(snapshot.patients).forEach(([pid, patient]) => {
         patient.items = patient.items.map((item) => ({ ...item,
-          times: item.times.filter((time) => !selectedTime || timeKey(time) === selectedTime),
+          times: item.times.filter((time) => inSelection(selected, time)),
         })).filter((item) => item.times.length);
         if (!patient.items.length) delete snapshot.patients[pid];
       });
@@ -955,7 +1063,20 @@
     const observations = new Map();
     display.forEach((section) => section.groups.forEach((group) => {
       group.updated = sections.some((original) => original.groups.some((patient) => patient.pid === group.pid && patient.updated));
-      group.prepared = isPatientReady(group.pid, records, entries);
+      if (group.updated && selected.length && !group.changeSummary?.length) {
+        const other = sections.flatMap((original) => original.groups)
+          .filter((patient) => patient.pid === group.pid).flatMap((patient) => patient.changeSummary || []);
+        if (other.length) { group.changeSummary = [...new Set(other)]; group.changeSummaryOther = true; }
+      }
+      const scope = preparedScope(records, group.pid);
+      const visible = group.preparationRows.map(({ item, removed }) => removed || item.conditional ? [] :
+        item.times.filter((time) => !time.cancelled));
+      const visibleTimes = visible.flat();
+      group.prepared = scope ? visibleTimes.every((time) => scopeCovers(scope, time)) :
+        isPatientReady(group.pid, records, entries);
+      group.rowPrepared = visible.map((times) => group.prepared || (!!scope && times.length > 0 &&
+        times.every((time) => scopeCovers(scope, time))));
+      group.preparedTimes = scope instanceof Set && !group.prepared ? keyTimesText(scope) : '';
       group.preparationChanged = [];
       group.preparationHtml = group.preparationRows.map(({ item, removed, previous: prior }, index) => {
         const changeGroups = new Map();
@@ -971,19 +1092,26 @@
           const observation = { item, time, signature, inactive, pid: group.pid, from,
             scope: JSON.stringify([group.pid, item.match, from, signature, inactive]) };
           observations.set(id, observation);
-          const changed = record ? record.signature !== signature : group.prepared && !inactive && !item.conditional;
+          const changed = record ? record.signature !== signature :
+            (scope ? scopeCovers(scope, time) : group.prepared) && !inactive && !item.conditional;
           if (!changed) return;
           group.updated = true; group.readyChanged = true;
           if (!changeIsReady(observation, completedChanges, id)) group.preparationChanged[index] = true;
           const label = (time.tag === '내일' ? '내일 ' : '') + time.hour + '시';
           const key = inactive ? 'inactive' : 'active';
-          if (!changeGroups.has(key)) changeGroups.set(key, { inactive, labels: [], ids: [] });
+          if (!changeGroups.has(key)) changeGroups.set(key, { inactive, labels: [], ids: [], what: [] });
           const change = changeGroups.get(key);
           change.labels.push(label); change.ids.push(id);
+          // 뽑아 둔 주사와 지금 오더가 무엇이 다른지 적는다.
+          const what = !record ? '뽑은 뒤 추가' : removed ? '뽑은 뒤 삭제' : time.cancelled ? '뽑은 뒤 제외' :
+            (itemDiffParts(record.item || {}, item, true).join(', ') || '오더 변경');
+          if (!change.what.includes(what)) change.what.push(what);
         });
         const changes = [...changeGroups.values()].map((change) => {
           const completed = change.ids.every((id) => changeIsReady(observations.get(id), completedChanges, id));
           return '<div class="vsp-ready-slot vsp-ready-changed' + (completed ? ' vsp-ready-prepared' : '') + '" title="' + esc(change.labels.join(', ')) + '">' +
+          '<span class="vsp-change-what" style="flex:1 1 100%;font-size:13px;font-weight:700;color:#92400e">' +
+            esc(change.labels.join('·') + ': ' + change.what.join(' / ')) + '</span>' +
           '<span class="vsp-change-actions"><label class="vsp-change-prepared-control" title="' + (change.inactive ? '취소된 주사 정리 완료' : '변경된 주사 준비 완료') + '"><input type="checkbox" data-change-prepared="' + encodeURIComponent(JSON.stringify(change.ids)) + '" aria-label="' +
           esc(group.sortName + ' ' + item.drug + (change.inactive ? ' 제외분 정리 완료' : ' 변경분 준비 완료')) + '"' + (completed ? ' checked' : '') + '><span>' + (change.inactive ? '정리 완료' : '준비 완료') + '</span></label>' +
           '<button title="준비한 주사를 현재 오더와 대조한 뒤 확인" data-ready-confirm="' + encodeURIComponent(JSON.stringify(change.ids)) + '">변경 확인</button></span></div>';
@@ -998,7 +1126,7 @@
     const confirmedAt = new Date().toISOString();
     keys.forEach((key) => {
       const observation = view.observations.get(key);
-      if (!observation || (!records[key] && !records[patientReadyKey(observation.pid)])) return;
+      if (!observation || (!records[key] && !scopeCovers(preparedScope(records, observation.pid), observation.time))) return;
       const patient = view.entries.get(key)?.patient || records[key]?.patient;
       if (!patient) return;
       next[key] = { ...(records[key] || { pid: observation.pid, patient: { ...patient, items: [] }, preparedAt: confirmedAt }),
@@ -1225,7 +1353,10 @@
   const asText = (sections) => sections.map((s) =>
     s.heading + (s.reviewNote ? '\n' + s.reviewNote : '') + '\n' + s.groups.map((g) =>
       (g.title ? g.title + ' ' + g.cage +
-        (g.status ? ' [' + g.status + ']' : '') + (g.updated ? ' [처치 업데이트]' : '') + '\n  ' : '  ') +
+        (g.status ? ' [' + g.status + ']' : '') + (g.updated ? ' [처치 업데이트]' : '') +
+        (g.preparedTimes ? ' [' + g.preparedTimes + ' 것만 뽑음]' : '') +
+        (g.changeSummary?.length ? '\n  ' + (g.changeSummaryOther ? '선택 안 한 시간 변경: ' : '변경: ') + g.changeSummary.join(' · ') : '') +
+        (g.memo ? '\n  메모: ' + g.memo.replace(/\s*\n\s*/g, ' / ') : '') + '\n  ' : '  ') +
       g.body.join('\n  ') + (g.note ? '\n  ' + g.note : '')
     ).join('\n')
   ).join('\n\n')
@@ -1271,11 +1402,14 @@
     const patientRule = injectionView ? 'padding:10px 0 4px;border-bottom:2px solid #94a3b8;' :
       'padding:10px 0 8px;border-bottom:1px solid #e5e7eb;';
     const shownManualWeights = new Set();
+    const shownMemos = new Set();
     return sections.map((s) =>
     '<h2 class="vsp-section-heading' + (s.warn ? ' vsp-section-warning' : '') + '" style="font-size:14px;margin:18px 0 8px;color:' + (s.warn ? '#b45309' : '#6b7280') + '">' + esc(s.heading) + '</h2>' +
     (s.groups.length ? s.groups.map((g) => {
       const showManualWeight = !!(g.manualWeightNeeded && !shownManualWeights.has(g.pid));
       if (showManualWeight) shownManualWeights.add(g.pid);
+      const showMemo = typeof g.memo === 'string' && !shownMemos.has(g.pid);
+      if (showMemo) shownMemos.add(g.pid);
       return '<div class="vsp-patient' + (injectionView ? ' vsp-injection-patient' : '') + (g.updated ? ' vsp-patient-updated' : '') + (g.prepared ? ' vsp-patient-ready' : '') + '" style="' + patientRule +
         (g.updated ? 'border-left:3px solid #64748b;padding-left:10px;' : '') + '">' +
       (g.title ? '<div class="vsp-patient-title" style="font-weight:700;font-size:16px;line-height:1.45">' +
@@ -1287,8 +1421,15 @@
         (g.status === '연장' ? 'background:#fef08a;color:#713f12' :
           g.status === '미연장' ? 'background:#f3f4f6;color:#4b5563;border:1px solid #d1d5db' :
             'background:#fef2f2;color:#b42318;border:1px solid #fecaca;text-decoration:line-through') + '">' + esc(g.status) + '</span>' : '') +
-      (g.updated ? ' <span class="vsp-updated-tag" style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #f59e0b;border-radius:3px;background:#fffbeb;color:#92400e;font-size:12px;font-weight:800">[변경]</span>' : '') + '</div>' : '') +
-      g.body.map((b, index) => '<div class="vsp-treatment' + (g.prepared && !g.preparationChanged?.[index] ? ' vsp-treatment-prepared' : '') + '" style="padding:' + (index ? '6px' : '5px') + ' 0 ' + (injectionView ? '3px' : '5px') + ';font-size:15px;font-weight:500;line-height:1.5;' +
+      (g.updated ? ' <span class="vsp-updated-tag" style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #f59e0b;border-radius:3px;background:#fffbeb;color:#92400e;font-size:12px;font-weight:800">[변경]</span>' : '') +
+      (g.preparedTimes ? ' <b class="vsp-partial-ready" style="display:inline-block;white-space:nowrap;padding:0 6px;border:1px solid #93c5fd;border-radius:4px;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:800;line-height:18px">' +
+        esc(g.preparedTimes + ' 것만 뽑음') + '</b>' : '') + '</div>' : '') +
+      (g.changeSummary?.length ? '<div class="vsp-change-summary" style="margin:2px 0 4px;padding:4px 8px;border-left:3px solid #f59e0b;background:#fffbeb;color:#92400e;font-size:13px;font-weight:700;line-height:1.5">' +
+        (g.changeSummaryOther ? '선택 안 한 시간 변경: ' : '변경: ') + esc(g.changeSummary.join(' · ')) + '</div>' : '') +
+      (showMemo ? '<div class="vsp-memo-row" style="margin:2px 0 4px"><textarea data-patient-memo="' + encodeURIComponent(g.pid) + '" rows="1" placeholder="인계 메모" aria-label="' +
+        esc(g.sortName + ' 인계 메모') + '" style="box-sizing:border-box;width:100%;min-height:32px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:4px;background:#fffef5;color:#111827;font:500 14px/1.4 system-ui;resize:vertical">' +
+        esc(g.memo) + '</textarea>' + (g.memoAt ? '<span class="vsp-memo-time" style="display:block;font-size:11px;color:#64748b">' + esc(g.memoAt + ' 저장') + '</span>' : '') + '</div>' : '') +
+      g.body.map((b, index) => '<div class="vsp-treatment' + ((g.rowPrepared ? g.rowPrepared[index] : g.prepared) && !g.preparationChanged?.[index] ? ' vsp-treatment-prepared' : '') + '" style="padding:' + (index ? '6px' : '5px') + ' 0 ' + (injectionView ? '3px' : '5px') + ';font-size:15px;font-weight:500;line-height:1.5;' +
         (index ? 'border-top:1px solid #e5e7eb;' : '') + '"><div class="vsp-treatment-content">' + toHtml(b) + '</div>' + (g.preparationHtml?.[index] || '') + '</div>').join('') +
       (g.note ? '<div class="vsp-patient-note" style="margin-top:4px;color:#475569;font-weight:600">' + esc(g.note) + '</div>' : '') +
       '</div>';
@@ -1433,7 +1574,10 @@
       #vsp #vsp-refresh{min-height:40px;padding:6px 12px!important;border-color:#bdcbc4!important;border-radius:5px!important;color:#315f51}
       #vsp #vsp-undo-review,#vsp #vsp-redo-review{width:38px;height:40px;padding:0;border:1px solid #bdcbc4;border-radius:5px;background:#fff;color:#315f51;font-size:23px;line-height:1;cursor:pointer}
       #vsp #vsp-undo-review:disabled,#vsp #vsp-redo-review:disabled{opacity:.35;cursor:default}
-      #vsp .vsp-time-filter{display:flex;align-items:center;gap:8px;margin:0;color:#53635e;font-size:13px;font-weight:700}
+      #vsp .vsp-time-filter{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0;color:#53635e;font-size:13px;font-weight:700;flex:1 1 100%}
+      #vsp .vsp-time-chip{min-height:36px;padding:4px 10px;border:1px solid #bdcbc4;border-radius:18px;background:#fff;color:#253632;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+      #vsp .vsp-time-chip[aria-pressed="true"]{background:#315f51;border-color:#315f51;color:#fff}
+      #vsp .vsp-time-chip:focus-visible{outline:2px solid #315f51;outline-offset:2px}
       #vsp .vsp-time-filter select{min-height:40px;padding:6px 30px 6px 10px;border:1px solid #bdcbc4;border-radius:5px;background:#fff;color:#253632;font:inherit;font-size:16px}
       #vsp .vsp-injection-patient .vsp-treatment{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px}
       #vsp .vsp-treatment-content{min-width:0;flex:1 1 210px}
@@ -1563,7 +1707,7 @@
     let text = '';
     let requestId = 0;
     let sortMode = 'name';
-    let selectedInjectionTime = '';
+    let selectedInjectionTimes = [];
     let concentrationOpen = false;
     let concentrationDrug = 'SAM';
     const flkStateKey = 'vetsync-flk-state-v1';
@@ -1806,14 +1950,21 @@
       const date = ymd(new Date(sections.snapshot?.checkedAt || Date.now()));
       const ready = id === 'inj' ? loadReady(date) : {};
       const changeReady = id === 'inj' ? loadChangeReady(date) : {};
-      const view = id === 'inj' ? injectionDisplay(sections, selectedInjectionTime, ready, changeReady) : null;
+      const view = id === 'inj' ? injectionDisplay(sections, selectedInjectionTimes, ready, changeReady) : null;
       const changedPatientIds = new Set();
       if (view) {
         sections.forEach((section) => section.groups.filter((group) => group.updated)
           .forEach((group) => changedPatientIds.add(group.pid)));
-        const allTimes = selectedInjectionTime ? injectionDisplay(sections, '', ready) : view;
+        const allTimes = selectedInjectionTimes.length ? injectionDisplay(sections, [], ready) : view;
         allTimes.display.forEach((section) => section.groups.filter((group) => group.readyChanged)
           .forEach((group) => changedPatientIds.add(group.pid)));
+      }
+      if (view) {
+        const memos = loadMemos();
+        view.display.forEach((section) => section.groups.forEach((group) => {
+          group.memo = memos[group.pid]?.text || '';
+          group.memoAt = memos[group.pid]?.at ? checkedTime(memos[group.pid].at) : '';
+        }));
       }
       const ordered = sortSections(view ? view.display : sections, sortMode);
       const prep = view ? preparationText(view.snapshot) : '';
@@ -1840,10 +1991,14 @@
           .forEach(({ time }) => availableTimes.set(timeKey(time), time)));
         Object.values(ready).filter((record) => record.time).forEach(({ time }) => availableTimes.set(timeKey(time), time));
       }
-      const timeControl = view ? '<label class="vsp-time-filter">시간 <select id="vsp-time" aria-label="주사 시간 선택">' +
-        '<option value="">전체</option>' + [...availableTimes].sort((a, b) => a[1].order - b[1].order)
-          .map(([key, time]) => '<option value="' + key + '"' + (key === selectedInjectionTime ? ' selected' : '') + '>' +
-            (time.tag === '내일' ? '내일 ' : '오늘 ') + time.hour + '시</option>').join('') + '</select></label>' : '';
+      selectedInjectionTimes = selectedInjectionTimes.filter((key) => availableTimes.has(key));
+      const chip = (key, label, on) => '<button type="button" class="vsp-time-chip" data-time-chip="' + esc(key) + '" aria-pressed="' + on + '">' + esc(label) + '</button>';
+      const timeControl = view ? '<div class="vsp-time-filter" id="vsp-time" role="group" aria-label="주사 시간 선택"><span>시간</span>' +
+        chip('', '전체', !selectedInjectionTimes.length) + [...availableTimes].sort((a, b) => a[1].order - b[1].order)
+          .map(([key, time]) => chip(key, (time.tag === '내일' ? '내일 ' : '') + time.hour + '시', selectedInjectionTimes.includes(key))).join('') + '</div>' : '';
+      const selectedNote = view && selectedInjectionTimes.length ?
+        '<div class="vsp-time-note" role="status" style="margin:6px 0;padding:6px 10px;border-radius:4px;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700">' +
+        esc(keyTimesText(selectedInjectionTimes) + ' 주사만 보는 중 · 체크하면 이 시간 것만 뽑은 것으로 기록') + '</div>' : '';
       const firstCheck = id === 'inj' && sections.firstCheck ?
         '<div class="vsp-first-check" style="margin:0 -16px;padding:8px 16px;background:#ecfdf5;border-bottom:1px solid #a7f3d0;color:#065f46;font-weight:700">' +
         '오늘 첫 확인 · 기준 목록 저장됨</div>' : '';
@@ -1863,6 +2018,7 @@
         '<span class="vsp-stock-state">' + (savedConcentrations[concentrationDrug] ? '변경 역가 · 이 브라우저에 저장됨' : '기본 역가') + '</span>' +
         '<div id="vsp-stock-error" role="alert"></div></section>' : '';
       body.innerHTML = '<div class="vsp-list-controls">' + sortControl + timeControl + '</div>' + refresh + stockSettings + firstCheck + changes + (view ? ampuleHtml(view.snapshot) : '') + render(ordered, id);
+      if (selectedNote) body.querySelector('.vsp-list-controls').insertAdjacentHTML('afterend', selectedNote);
       const stockToggle = body.querySelector('#vsp-concentration-toggle');
       if (stockToggle) stockToggle.onclick = () => { concentrationOpen = !concentrationOpen; paint(id, sections); };
       const stockPicker = body.querySelector('#vsp-stock-drug');
@@ -1893,8 +2049,34 @@
         body.querySelector('#vsp-stock-save').onclick = () => applyStock(false);
         body.querySelector('#vsp-stock-reset').onclick = () => applyStock(true);
       }
-      const timeSelect = body.querySelector('#vsp-time');
-      if (timeSelect) timeSelect.onchange = () => { selectedInjectionTime = timeSelect.value; paint(id, sections); };
+      body.querySelectorAll('[data-time-chip]').forEach((button) => {
+        button.onclick = () => {
+          const key = button.dataset.timeChip;
+          if (!key) selectedInjectionTimes = [];
+          else if (selectedInjectionTimes.includes(key)) selectedInjectionTimes = selectedInjectionTimes.filter((value) => value !== key);
+          else selectedInjectionTimes = [...selectedInjectionTimes, key];
+          paint(id, sections);
+        };
+      });
+      body.querySelectorAll('[data-patient-memo]').forEach((area) => {
+        const grow = () => { area.style.height = 'auto'; area.style.height = Math.max(32, area.scrollHeight + 2) + 'px'; };
+        grow();
+        area.addEventListener('input', () => {
+          grow();
+          const saved = saveMemo(decodeURIComponent(area.dataset.patientMemo), area.value);
+          const stamp = area.parentNode.querySelector('.vsp-memo-time');
+          if (saved === false) { if (stamp) stamp.textContent = '저장 실패 · 브라우저 저장 공간 확인'; return; }
+          if (saved && stamp) stamp.textContent = checkedTime(saved.at) + ' 저장';
+          else if (saved) area.insertAdjacentHTML('afterend', '<span class="vsp-memo-time" style="display:block;font-size:11px;color:#64748b">' + checkedTime(saved.at) + ' 저장</span>');
+          else if (stamp) stamp.remove();
+        });
+        area.addEventListener('change', () => {
+          // 다시 그리지 않고 복사용 글만 고친다. 다른 메모칸을 누르는 중에 화면이 바뀌지 않게 한다.
+          const pid = decodeURIComponent(area.dataset.patientMemo);
+          ordered.forEach((section) => section.groups.forEach((group) => { if (group.pid === pid) group.memo = area.value; }));
+          text = (prep ? prep + '\n\n' : '') + asText(ordered);
+        });
+      });
       const persistReady = (records, changes, pid) => {
         const archive = loadPreparationArchive(date);
         Object.keys(archive).filter((key) => archive[key].pid === pid).forEach((key) => delete archive[key]);
@@ -1908,22 +2090,15 @@
       body.querySelectorAll('[data-patient-ready]').forEach((checkbox) => {
         checkbox.onchange = () => {
           const pid = decodeURIComponent(checkbox.dataset.patientReady);
+          const selected = selectedInjectionTimes.slice();
           const records = loadReady(date);
-          Object.keys(records).filter((key) => records[key].pid === pid).forEach((key) => delete records[key]);
-          const fresh = injectionDisplay(sections, '', records);
-          if (checkbox.checked) {
-            const patient = sections.snapshot.patients[pid];
-            if (!patient) { paint(id, sections); return; }
-            const preparedAt = new Date().toISOString();
-            records[patientReadyKey(pid)] = { pid, patient: { ...patient, items: [] }, completed: true, preparedAt };
-            fresh.entries.forEach((entry) => {
-              if (entry.pid !== pid || entry.time.cancelled || entry.item.conditional) return;
-              records[entry.id] = { pid, patient: { ...entry.patient, items: [] },
-                item: { ...entry.item, times: [entry.time] }, time: entry.time, signature: entry.signature, preparedAt };
-            });
-          }
-          const changes = Object.fromEntries(Object.entries(loadChangeReady(date)).filter(([, record]) => record.pid !== pid));
-          persistReady(records, changes, pid);
+          const fresh = injectionDisplay(sections, [], records);
+          const next = togglePatientReady(records, pid, selected, checkbox.checked, fresh.entries.values(), sections.snapshot.patients[pid]);
+          if (!next) { paint(id, sections); return; }
+          const changeTime = (key) => { try { return JSON.parse(key)[2]; } catch (_) { return ''; } };
+          const changes = Object.fromEntries(Object.entries(loadChangeReady(date)).filter(([key, record]) =>
+            record.pid !== pid || (selected.length && !selected.includes(changeTime(key)))));
+          persistReady(next, changes, pid);
         };
       });
       body.querySelectorAll('[data-change-prepared]').forEach((checkbox) => {
@@ -1956,7 +2131,7 @@
         button.onclick = () => {
           const keys = JSON.parse(decodeURIComponent(button.dataset.readyConfirm));
           const records = loadReady(date);
-          const fresh = injectionDisplay(sections, selectedInjectionTime, records);
+          const fresh = injectionDisplay(sections, selectedInjectionTimes, records);
           if (!saveInjectionReview(date, null, acknowledgePrepared(fresh, records, keys), 'individual')) {
             alert('변경 확인을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
             return;
@@ -2033,7 +2208,7 @@
           volume.style.color = result.volume == null ? '#b45309' : '#0f766e';
           basis.textContent = result.volume == null ? '' : result.basis + (nsText ? ' · 희석 NS 포함' : '');
           if (refreshLocalInjectionPatient(sections, String(manualBox.dataset.pid))) {
-            const refreshedView = injectionDisplay(sections, selectedInjectionTime, loadReady(date));
+            const refreshedView = injectionDisplay(sections, selectedInjectionTimes, loadReady(date));
             const prep = preparationText(refreshedView.snapshot);
             text = (prep ? prep + '\n\n' : '') + asText(sortSections(refreshedView.display, sortMode));
             const summary = body.querySelector('#vsp-prep-summary');
