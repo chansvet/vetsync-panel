@@ -4,6 +4,10 @@ const vm = require('node:vm');
 const engine = require('./dose-engine')(require('./drug-defaults.json'));
 assert.equal(engine.find('vit. K').name, engine.find('vitamin K').name);
 assert.equal(engine.find('maro').name, 'Maropitant');
+assert.equal(engine.find('vit k am').name, 'Vitamin K');
+assert.equal(engine.find('Vit K amp').name, 'Vitamin K');
+assert.equal(engine.find('vitK am').name, 'Vitamin K');
+assert.equal(engine.find('am'), undefined);
 assert.equal(engine.find('marbo').name, 'Marbofloxacin');
 assert.equal(engine.find('메토클로프라마이드').conc, 5);
 assert.equal(engine.calculate('meto', '0.5mpk', '5 kg').text, '0.50 mL');
@@ -250,6 +254,15 @@ const ampules = ctx.api.ampuleNeeds(snapshot(
 ));
 assert.deepEqual(JSON.parse(JSON.stringify(ampules.map((item) => [item.drug, item.count, item.unresolved]))),
   [['SAM', 1, 0], ['Famotidine', 1, 0]]);
+const allDrugs = ctx.api.ampuleNeeds(snapshot(
+  row('SAM', '', 17), row('maro', '1mpk', 17), row('maro', '1mpk', 21), row('Unknown drug', '1mpk', 17),
+  {...row('Ondansetron', '0.5mpk', 17), conditional: true},
+));
+assert.deepEqual(JSON.parse(JSON.stringify(allDrugs.map((item) => [item.drug, item.count, item.size, item.volume > 0, item.unresolved]))),
+  [['SAM', 1, 5, true, 0], ['Maropitant', 0, null, true, 0], ['Unknown drug', 0, null, false, 1]]);
+const vitK = ctx.api.parseDrug('vit k am 2.5mpk SC');
+assert.equal(engine.find(vitK.drug).name, 'Vitamin K');
+assert.equal(ctx.api.makeSnapshot([{...row('vit k am', '2.5mpk'), route: 'SC'}]).patients.test.items[0].drug, 'Vitamin K');
 const nonDefaultFamo = snapshot(row('Famo', '0.8mpk'));
 const nonDefaultHtml = ctx.api.render([{ heading: '주사', groups: ctx.api.compareSnapshot(nonDefaultFamo, null, {}).normal }]);
 assert.match(nonDefaultHtml, /Famo.*17시.*IV/);

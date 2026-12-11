@@ -4,7 +4,7 @@ const createDoseEngine = (drugs) => {
   const aliases = [
     ['SAM', '유니설암', '설밤'], ['Famotidine', 'famo', '파모', '모틴'],
     ['Maropitant', 'maro', 'cerenia', '세레니아'], ['Enrofloxacin', 'enro', '바이트릴'],
-    ['Vitamin K', 'vit k', '비타민k'], ['Metoclopramide', 'meto', '메토클로프라미드', '메토클로프라마이드', '메토'],
+    ['Vitamin K', 'vit k', 'vit k1', 'vitamin k1', 'vit k am', '비타민k'], ['Metoclopramide', 'meto', '메토클로프라미드', '메토클로프라마이드', '메토'],
     ['Cefazolin', 'cefa'], ['Ondansetron', 'ondan', '온단세트론'],
     ['Omeprazole', '오메프라졸'], ['Carprofen'],
     ['Marbofloxacin', 'marbo', '마보', 'marbocyl'], ['Tramadol', 'tra', '트라마돌'],
@@ -22,7 +22,9 @@ const createDoseEngine = (drugs) => {
     const record = drugs.find((d) => d.name.split(' (')[0] === name);
     if (record) [name, ...other].forEach((a) => byAlias.set(normalize(a), { ...record, name }));
   });
-  const find = (name) => byAlias.get(normalize(name));
+  // 차트에 앰플 표시(am, amp)가 약물명 뒤에 붙어도 같은 약물로 찾는다. 예: "vit k am"
+  const find = (name) => byAlias.get(normalize(name)) ||
+    byAlias.get(normalize(String(name || '').replace(/\s+(?:am|amp|ampule|ampoule|앰플)\.?$/i, '')));
   const concentrations = new Map();
   const getConcentration = (name) => {
     const drug = find(name);

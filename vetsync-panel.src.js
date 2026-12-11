@@ -66,6 +66,8 @@
   const B0 = '\uE004', B1 = '\uE005';
   const M0 = '\uE006', M1 = '\uE007', S0 = '\uE008', S1 = '\uE009';
   const Q0 = '\uE00C', Q1 = '\uE00D';
+  // 여러 시간대 약물에서 이미 뽑은 시간만 회색으로 표시하는 자리표시자
+  const P0 = '\uE00E', P1 = '\uE00F';
   const INJ_BASELINE = 'vetsync-injection-baseline-v3:';
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -665,20 +667,31 @@
     { drug: 'Metoclopramide', label: 'Metoclopramide', size: 1 },
     { drug: 'Tramadol', label: 'Tramadol', size: 1 },
   ];
-  const ampuleNeeds = (snapshot) => AMPULE_SIZES.map((rule) => {
-    let volume = 0;
-    let unresolved = 0;
+  // 바이알 용량을 아는 약물은 병 수까지, 나머지 약물은 총 mL만 보여준다.
+  const ampuleNeeds = (snapshot) => {
+    const needs = new Map();
+    const need = (drug) => {
+      if (!needs.has(drug)) {
+        const rule = AMPULE_SIZES.find((r) => r.drug === drug);
+        needs.set(drug, { drug, label: rule ? rule.label : drug, size: rule ? rule.size : null, volume: 0, unresolved: 0 });
+      }
+      return needs.get(drug);
+    };
+    AMPULE_SIZES.forEach((rule) => need(rule.drug));
     Object.values(snapshot?.patients || {}).forEach((patient) => {
       (patient.items || []).forEach((item) => {
-        if (item.drug !== rule.drug || item.conditional) return;
+        if (item.conditional || !item.drug) return;
         const count = item.times.filter((time) => !time.cancelled).length;
         if (!count) return;
-        if (item.calculation?.volume == null) unresolved += count;
-        else volume += item.calculation.volume * count;
+        const entry = need(item.drug);
+        if (item.calculation?.volume == null) entry.unresolved += count;
+        else entry.volume += item.calculation.volume * count;
       });
     });
-    return { ...rule, volume, count: volume > 0 ? Math.ceil(volume / rule.size - 1e-12) : 0, unresolved };
-  }).filter((item) => item.count || item.unresolved);
+    return [...needs.values()].map((item) => ({
+      ...item, count: item.size && item.volume > 0 ? Math.ceil(item.volume / item.size - 1e-12) : 0,
+    })).filter((item) => item.volume > 0 || item.unresolved);
+  };
   const syringeNeeds = (snapshot) => {
     const counts = { 1: 0, 3: 0, 5: 0, 10: 0 };
     let unresolved = 0;
@@ -715,6 +728,7 @@
     const displayTimes = [...item.times].map((t) => {
       let text = t.cancelled ? (allCancelled ? excludedCancelled([t]) : excluded([t])) : timeLabel(t, item);
       if (prev && !t.cancelled && !oldTimes.has(timeKey(t))) text = orange(text);
+      if (t.drawn && !t.cancelled) text = P0 + text + P1;
       return { order: t.order, text };
     });
     if (prev) active(prev).filter((t) => !currentTimes.has(timeKey(t)))
@@ -1078,6 +1092,7 @@
         times.every((time) => scopeCovers(scope, time))));
       group.preparedTimes = scope instanceof Set && !group.prepared ? keyTimesText(scope) : '';
       group.preparationChanged = [];
+      const changedKeys = [];
       group.preparationHtml = group.preparationRows.map(({ item, removed, previous: prior }, index) => {
         const changeGroups = new Map();
         const slots = item.times.map((time) => ({ item, time, removed }));
@@ -1095,6 +1110,7 @@
           const changed = record ? record.signature !== signature :
             (scope ? scopeCovers(scope, time) : group.prepared) && !inactive && !item.conditional;
           if (!changed) return;
+          (changedKeys[index] ||= new Set()).add(timeKey(time));
           group.updated = true; group.readyChanged = true;
           if (!changeIsReady(observation, completedChanges, id)) group.preparationChanged[index] = true;
           const label = (time.tag === '내일' ? '내일 ' : '') + time.hour + '시';
@@ -1117,6 +1133,19 @@
           '<button title="준비한 주사를 현재 오더와 대조한 뒤 확인" data-ready-confirm="' + encodeURIComponent(JSON.stringify(change.ids)) + '">변경 확인</button></span></div>';
         }).join('');
         return changes ? '<div class="vsp-ready-row">' + changes + '</div>' : '';
+      });
+      // 여러 시간대 약물은 줄 전체가 아니라 이미 뽑은 시간만 회색으로 표시한다.
+      group.drawnTimes = [];
+      if (!scope) return;
+      group.preparationRows.forEach(({ item, removed, previous: prior }, index) => {
+        if (removed || item.conditional || group.rowPrepared[index] || !item.calculation) return;
+        const drawn = (time) => !time.cancelled && scopeCovers(scope, time) && !changedKeys[index]?.has(timeKey(time));
+        if (!item.times.some(drawn)) return;
+        const kind = prior ? 'changed' : 'added';
+        if (changedItem(item, prior, kind) !== group.body[index]) return;
+        group.body = [...group.body];
+        group.body[index] = changedItem({ ...item, times: item.times.map((time) => drawn(time) ? { ...time, drawn: true } : time) }, prior, kind);
+        group.drawnTimes[index] = item.times.filter(drawn).map(plainTimeLabel);
       });
     }));
     return { display, snapshot: current, entries, observations };
@@ -1348,6 +1377,7 @@
     .split(D0).join('<span style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #fca5a5;border-radius:3px;background:#fef2f2;color:#b42318;font-size:12px;font-weight:800;vertical-align:1px">').split(D1).join('</span>')
     .split(B0).join('<span style="color:#9f1239;text-decoration:line-through;text-decoration-thickness:1.5px">').split(B1).join('</span>')
     .split(Q0).join('<span style="font-size:13px;color:#b45309;font-weight:700">').split(Q1).join('</span>')
+    .split(P0).join('<span class="vsp-time-drawn" title="이미 뽑음" style="color:#9ca3af;font-weight:500">✓').split(P1).join('</span>')
     .split('\uE030').join('<strong style="font-weight:750">').split('\uE031').join('</strong>')
     .replace(new RegExp(MAN0 + '(.+?)' + MAN1, 'g'), (_, encoded) => manualHtml(encoded));
   const asText = (sections) => sections.map((s) =>
@@ -1372,6 +1402,7 @@
     .split(D0).join('**[').split(D1).join(']**')
     .split(B0).join('~~').split(B1).join('~~')
     .split(Q0).join('').split(Q1).join('')
+    .split(P0).join('').split(P1).join('(뽑음)')
     .replace(new RegExp(MAN0 + '.+?' + MAN1, 'g'), '')
     .split('\uE030').join('**').split('\uE031').join('**');
 
@@ -1468,7 +1499,7 @@
       (entry.includeLoading ? 'Fentanyl loading ' + fixed(r.loading, 2) + ' mL\n' : '로딩 제외\n') +
       '속도 ' + r.rate.toFixed(2) + ' mL/hr · Fentanyl ' + r.ampules + ' A · bag 최대 ' + r.maxBag + ' mL';
   }).join('\n\n');
-  const ampuleText = (items) => items.map((item) => item.label + ' ' + fixed(item.volume, 2) + ' mL → ' + item.count + '병' +
+  const ampuleText = (items) => items.map((item) => item.label + ' ' + fixed(item.volume, 2) + ' mL' + (item.size ? ' → ' + item.count + '병' : '') +
     (item.unresolved ? ' · 계산 불가 ' + item.unresolved + '회' : '')).join(' · ');
   const syringeText = (snapshot) => {
     const { counts, unresolved } = syringeNeeds(snapshot);
@@ -1488,8 +1519,10 @@
     return '<section id="vsp-prep-summary" style="margin:10px 0 4px;padding:10px 12px;border:1px solid #cbd5e1;border-left:3px solid #0f766e;border-radius:4px;background:#f8fafc">' +
       '<div style="font-size:12px;font-weight:800;color:#475569;margin-bottom:5px">필요 약물·주사기 · 취소/PRN 제외</div>' +
       (items.length ? '<div style="display:flex;gap:6px 12px;flex-wrap:wrap">' + items.map((item) =>
-        '<span style="white-space:nowrap"><strong>' + esc(item.label) + ' ' + item.count + '병</strong>' +
-        '<span style="font-size:12px;color:#64748b"> (' + fixed(item.volume, 2) + '/' + item.size + ' mL)</span>' +
+        '<span style="white-space:nowrap">' + (item.size ?
+          '<strong>' + esc(item.label) + ' ' + item.count + '병</strong>' +
+          '<span style="font-size:12px;color:#64748b"> (' + fixed(item.volume, 2) + '/' + item.size + ' mL)</span>' :
+          '<strong>' + esc(item.label) + '</strong>' + (item.volume > 0 ? ' ' + fixed(item.volume, 2) + ' mL' : '')) +
         (item.unresolved ? '<span style="font-size:12px;color:#b45309;font-weight:700"> · ' + item.unresolved + '회 확인</span>' : '') + '</span>').join('') +
       '</div>' : '') +
       (syringes ? '<div style="display:flex;gap:6px 12px;flex-wrap:wrap;margin-top:' + (items.length ? '8px' : '0') + '">' +

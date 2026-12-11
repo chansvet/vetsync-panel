@@ -451,6 +451,16 @@ assert.match(scopedAllHtml, /data-patient-ready="tid" aria-label/);
 assert.match(scopedAllHtml, /vsp-partial-ready[^>]*>17시·내일 1시·내일 9시 것만 뽑음</);
 // 뽑지 않은 21시는 '뽑은 뒤 추가'로 잘못 잡히지 않는다.
 assert.doesNotMatch(scopedAllHtml, /data-ready-confirm/);
+// 여러 시간대 약물은 줄 전체 대신 이미 뽑은 시간만 회색(✓)으로 표시한다.
+assert.doesNotMatch(scopedAllHtml, /vsp-treatment-prepared/);
+assert.deepStrictEqual([...scopedAllGroup.drawnTimes[0]], ['17시', '내일 1시', '내일 9시']);
+assert.match(scopedAllHtml, /vsp-time-drawn[^>]*>✓17시<\/span>, 21시, <span class="vsp-time-drawn"[^>]*>✓내일 1시<\/span>/);
+assert.doesNotMatch(scopedAllHtml, /✓21시/);
+assert.match(context.__test.asText(scopedAll.display), /17시\(뽑음\), 21시, 내일 1시\(뽑음\), 내일 9시\(뽑음\)/);
+// 전부 뽑은 화면에서는 기존처럼 줄 전체가 회색이고 시간 표시는 따로 붙지 않는다.
+assert.doesNotMatch(context.__test.render(context.__test.injectionDisplay(tidSections, picked, scoped).display, 'inj'), /vsp-time-drawn/);
+// 아무것도 뽑지 않았으면 표시하지 않는다.
+assert.doesNotMatch(context.__test.render(context.__test.injectionDisplay(tidSections, [], {}).display, 'inj'), /vsp-time-drawn/);
 const onlyOther = context.__test.injectionDisplay(tidSections, ['오늘|21'], scoped).display[0].groups[0];
 assert.strictEqual(onlyOther.prepared, false);
 assert.strictEqual(onlyOther.preparedTimes, '17시·내일 1시·내일 9시');
