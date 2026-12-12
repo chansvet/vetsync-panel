@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VetSync 처치표 자동 열기
 // @namespace    https://github.com/chansvet
-// @version      2.7.1
+// @version      2.7.2
 // @description  VetSync 화면에 채혈·주사 목록 버튼을 추가합니다. 조회만 하고 차트는 수정하지 않습니다.
 // @match        https://vetsync4.vetu1.com/*
 // @run-at       document-start
@@ -1591,6 +1591,18 @@
     gone.length ? pick(gone) + ' 빠짐' : '',
     ].filter(Boolean);
     };
+    const TAG_ORDER = ['체중 변경', '주사제 추가', '주사제 제거'];
+    const orderTags = (tags) => {
+    const list = [...new Set(tags)].filter(Boolean);
+    return [...TAG_ORDER.filter((tag) => list.includes(tag)), ...list.filter((tag) => !TAG_ORDER.includes(tag))];
+    };
+    const changeTag = (prev, item) => {
+    const parts = itemDiffParts(prev, item).filter((part) => /^(?:용량|경로|희석|지시)/.test(part));
+    if (parts.length || timeDiffParts(prev, item).length) return item.drug;
+    const before = prev.calculation?.text || '', after = item.calculation?.text || '';
+    if (before === after) return '';
+    return realWeight(prev.patientWeight) && realWeight(item.patientWeight) && prev.patientWeight !== item.patientWeight ? '체중 변경' : item.drug;
+    };
     const excluded = (times) => G0 + '제외: ' + times.map(plainTimeLabel).join(', ') + G1;
     const excludedCancelled = (times) => G0 + cancelled('제외: ' + times.map(plainTimeLabel).join(', ')) + G1;
     const orderedTimeText = (times, item) => [...times].sort((a, b) => a.order - b.order)
@@ -1850,7 +1862,7 @@
     else if (discharged) { status = '퇴원'; events += 1; patientKinds.status = true; }
     if (weightChanged) { events += 1; patientKinds.changed = true; }
     const summary = [];
-    if (weightChanged) summary.push('체중 ' + weightNumber(oldChartWeight) + '→' + nowChartWeight);
+    if (weightChanged) summary.push('체중 변경');
     const currentItems = now ? now.items : [];
     const oldItems = old ? old.items : [];
     const used = new Set();
@@ -1864,12 +1876,7 @@
     if (changed) {
     events += 1;
     patientKinds[prev ? 'changed' : 'added'] = true;
-    const active = item.times.filter((t) => !t.cancelled);
-    if (!prev) summary.push(item.drug + ' 추가' + (active.length ? ' (' + active.map(plainTimeLabel).join('·') + ')' : ''));
-    else {
-    const parts = [...itemDiffParts(prev, item), ...timeDiffParts(prev, item)];
-    if (parts.length) summary.push(item.drug + ' ' + parts.join(', '));
-    }
+    summary.push(prev ? changeTag(prev, item) : '주사제 추가');
     }
     const line = changedItem(item, prev, prev ? 'changed' : 'added');
     (item.conditional ? conds : lines).push(line);
@@ -1880,7 +1887,7 @@
     if (!item.times.some((time) => !time.cancelled)) return;
     events += 1;
     patientKinds.removed = true;
-    summary.push(item.drug + ' 삭제');
+    summary.push('주사제 제거');
     const line = changedItem(item, null, 'removed');
     (item.conditional ? conds : lines).push(line);
     (item.conditional ? condItems : lineItems).push({ item, removed: true });
@@ -1894,14 +1901,14 @@
     updated,
     title, pid: p.pid, weight: p.weight, previousWeight: weightChanged ? old.weight : '',
     manualWeightNeeded: !!now?.manualWeightNeeded, manualWeight: now?.manualWeight || '', cage: p.cage, status,
-    sortName: p.name, sortCage: p.cage, body: lines, preparationRows: lineItems, note: '', changeSummary: summary,
+    sortName: p.name, sortCage: p.cage, body: lines, preparationRows: lineItems, note: '', changeSummary: orderTags(summary),
     });
     if (conds.length) cond.push({
     updated: updated && !lines.length,
     title, pid: p.pid, weight: p.weight, previousWeight: weightChanged ? old.weight : '',
     manualWeightNeeded: !!now?.manualWeightNeeded, manualWeight: now?.manualWeight || '', cage: p.cage, status,
     sortName: p.name, sortCage: p.cage, body: conds, preparationRows: condItems, note: '',
-    changeSummary: lines.length ? [] : summary,
+    changeSummary: lines.length ? [] : orderTags(summary),
     });
     });
     return { normal, cond, changes: changedPatients, changeKinds };
@@ -2085,7 +2092,7 @@
     if (group.updated && selected.length && !group.changeSummary?.length) {
     const other = sections.flatMap((original) => original.groups)
     .filter((patient) => patient.pid === group.pid).flatMap((patient) => patient.changeSummary || []);
-    if (other.length) { group.changeSummary = [...new Set(other)]; group.changeSummaryOther = true; }
+    if (other.length) group.changeSummary = orderTags(other);
     }
     const scope = preparedScope(records, group.pid);
     const visible = group.preparationRows.map(({ item, removed }) => removed || item.conditional ? [] :
@@ -2098,6 +2105,7 @@
     group.preparedTimes = scope instanceof Set && !group.prepared ? keyTimesText(scope) : '';
     group.preparationChanged = [];
     const changedKeys = [];
+    const slotTags = [];
     group.preparationHtml = group.preparationRows.map(({ item, removed, previous: prior }, index) => {
     const changeGroups = new Map();
     const slots = item.times.map((time) => ({ item, time, removed }));
@@ -2120,24 +2128,21 @@
     if (!changeIsReady(observation, completedChanges, id)) group.preparationChanged[index] = true;
     const label = (time.tag === '내일' ? '내일 ' : '') + time.hour + '시';
     const key = inactive ? 'inactive' : 'active';
-    if (!changeGroups.has(key)) changeGroups.set(key, { inactive, labels: [], ids: [], what: [] });
+    if (!changeGroups.has(key)) changeGroups.set(key, { inactive, labels: [], ids: [] });
     const change = changeGroups.get(key);
     change.labels.push(label); change.ids.push(id);
-    const what = !record ? '뽑은 뒤 추가' : removed ? '뽑은 뒤 삭제' : time.cancelled ? '뽑은 뒤 제외' :
-    (itemDiffParts(record.item || {}, item, true).join(', ') || '오더 변경');
-    if (!change.what.includes(what)) change.what.push(what);
+    slotTags.push(removed ? '주사제 제거' : (record?.item && !time.cancelled && changeTag(record.item, item)) || item.drug);
     });
     const changes = [...changeGroups.values()].map((change) => {
     const completed = change.ids.every((id) => changeIsReady(observations.get(id), completedChanges, id));
     return '<div class="vsp-ready-slot vsp-ready-changed' + (completed ? ' vsp-ready-prepared' : '') + '" title="' + esc(change.labels.join(', ')) + '">' +
-    '<span class="vsp-change-what" style="flex:1 1 100%;font-size:13px;font-weight:700;color:#92400e">' +
-    esc(change.labels.join('·') + ': ' + change.what.join(' / ')) + '</span>' +
     '<span class="vsp-change-actions"><label class="vsp-change-prepared-control" title="' + (change.inactive ? '취소된 주사 정리 완료' : '변경된 주사 준비 완료') + '"><input type="checkbox" data-change-prepared="' + encodeURIComponent(JSON.stringify(change.ids)) + '" aria-label="' +
     esc(group.sortName + ' ' + item.drug + (change.inactive ? ' 제외분 정리 완료' : ' 변경분 준비 완료')) + '"' + (completed ? ' checked' : '') + '><span>' + (change.inactive ? '정리 완료' : '준비 완료') + '</span></label>' +
     '<button title="준비한 주사를 현재 오더와 대조한 뒤 확인" data-ready-confirm="' + encodeURIComponent(JSON.stringify(change.ids)) + '">변경 확인</button></span></div>';
     }).join('');
     return changes ? '<div class="vsp-ready-row">' + changes + '</div>' : '';
     });
+    if (slotTags.length) group.changeSummary = orderTags([...(group.changeSummary || []), ...slotTags]);
     group.drawnTimes = [];
     if (!scope) return;
     group.preparationRows.forEach(({ item, removed, previous: prior }, index) => {
@@ -2381,9 +2386,8 @@
     const asText = (sections) => sections.map((s) =>
     s.heading + (s.reviewNote ? '\n' + s.reviewNote : '') + '\n' + s.groups.map((g) =>
     (g.title ? g.title + ' ' + g.cage +
-    (g.status ? ' [' + g.status + ']' : '') + (g.updated ? ' [처치 업데이트]' : '') +
+    (g.status ? ' [' + g.status + ']' : '') + (g.updated ? ' [' + (g.changeSummary?.length ? g.changeSummary.join(' · ') : '처치 업데이트') + ']' : '') +
     (g.preparedTimes ? ' [' + g.preparedTimes + ' 것만 뽑음]' : '') +
-    (g.changeSummary?.length ? '\n  ' + (g.changeSummaryOther ? '선택 안 한 시간 변경: ' : '변경: ') + g.changeSummary.join(' · ') : '') +
     (g.memo ? '\n  메모: ' + g.memo.replace(/\s*\n\s*/g, ' / ') : '') + '\n  ' : '  ') +
     g.body.join('\n  ') + (g.note ? '\n  ' + g.note : '')
     ).join('\n')
@@ -2448,11 +2452,9 @@
     (g.status === '연장' ? 'background:#fef08a;color:#713f12' :
     g.status === '미연장' ? 'background:#f3f4f6;color:#4b5563;border:1px solid #d1d5db' :
     'background:#fef2f2;color:#b42318;border:1px solid #fecaca;text-decoration:line-through') + '">' + esc(g.status) + '</span>' : '') +
-    (g.updated ? ' <span class="vsp-updated-tag" style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #f59e0b;border-radius:3px;background:#fffbeb;color:#92400e;font-size:12px;font-weight:800">[변경]</span>' : '') +
+    (g.updated ? ' <span class="vsp-updated-tag" style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #f59e0b;border-radius:3px;background:#fffbeb;color:#92400e;font-size:12px;font-weight:800">[' + esc(g.changeSummary?.length ? g.changeSummary.join(' · ') : '변경') + ']</span>' : '') +
     (g.preparedTimes ? ' <b class="vsp-partial-ready" style="display:inline-block;white-space:nowrap;padding:0 6px;border:1px solid #93c5fd;border-radius:4px;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:800;line-height:18px">' +
     esc(g.preparedTimes + ' 것만 뽑음') + '</b>' : '') + '</div>' : '') +
-    (g.changeSummary?.length ? '<div class="vsp-change-summary" style="margin:2px 0 4px;padding:4px 8px;border-left:3px solid #f59e0b;background:#fffbeb;color:#92400e;font-size:13px;font-weight:700;line-height:1.5">' +
-    (g.changeSummaryOther ? '선택 안 한 시간 변경: ' : '변경: ') + esc(g.changeSummary.join(' · ')) + '</div>' : '') +
     (showMemo ? '<div class="vsp-memo-row" style="margin:2px 0 4px"><textarea data-patient-memo="' + encodeURIComponent(g.pid) + '" rows="1" placeholder="인계 메모" aria-label="' +
     esc(g.sortName + ' 인계 메모') + '" style="box-sizing:border-box;width:100%;min-height:32px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:4px;background:#fffef5;color:#111827;font:500 14px/1.4 system-ui;resize:vertical">' +
     esc(g.memo) + '</textarea>' + (g.memoAt ? '<span class="vsp-memo-time" style="display:block;font-size:11px;color:#64748b">' + esc(g.memoAt + ' 저장') + '</span>' : '') + '</div>' : '') +

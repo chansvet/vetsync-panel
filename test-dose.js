@@ -279,8 +279,9 @@ const html = ctx.api.render([{heading: '주사', groups: diff.normal}]);
 assert.match(html, /color:#b45309[^>]+>0\.88 mL/);
 assert.doesNotMatch(html, /color:#b45309[^>]+><strong[^>]*>SAM/);
 // 바뀐 내용은 환자 이름 아래 요약 줄에만 적고, 처치 줄에는 이전 값을 다시 쓰지 않는다.
-assert.match(html, /vsp-change-summary[^>]*>변경: 체중 5→6 kg · SAM 0\.73 mL→0\.88 mL · Maropitant 추가 \(21시\)</);
-assert.doesNotMatch(html.replace(/<div class="vsp-change-summary"[^>]*>.*?<\/div>/, ''), /0\.73 mL|line-through/);
+// 체중 때문에 mL만 바뀐 SAM은 따로 적지 않고 '체중 변경'으로만 알린다.
+assert.match(html, /vsp-updated-tag[^>]*>\[체중 변경 · 주사제 추가\]</);
+assert.doesNotMatch(html, /vsp-change-summary|0\.73 mL|line-through/);
 assert.doesNotMatch(html, /추가 준비|용량·경로 재확인|\[추가\]|\[삭제\]/);
 assert.match(html, /color:#b45309[^>]+><strong[^>]*>Maropitant<\/strong> · 21시 · IV/);
 const skip = ctx.api.compareSnapshot(snapshot(row('SAM', '', 17, true)), sam, {});

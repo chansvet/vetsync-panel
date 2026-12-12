@@ -45,7 +45,7 @@ const text = context.__test.asText(sections);
 
 assert.strictEqual(compared.changes, 2);
 assert.deepStrictEqual({ ...compared.changeKinds }, { changed: 2 });
-assert.strictEqual((html.match(/\[변경\]/g) || []).length, 2);
+assert.strictEqual((html.match(/class="vsp-updated-tag"/g) || []).length, 2);
 assert.match(html, /쪼코 .*5\.2 kg.*#12345 · 푸들/);
 assert.match(html, /background:#fef08a[^>]+>연장<\/span>/);
 assert.match(html, /SAM <span[^>]+>20mpk<\/span> IV/);
@@ -165,8 +165,9 @@ assert.strictEqual(cancelledChange.normal[0].updated, true);
 const cancelledChangeHtml = context.__test.render([{ heading: '주사', groups: cancelledChange.normal }]);
 assert.match(cancelledChangeHtml, /제외: 내일 9시/);
 assert.doesNotMatch(cancelledChangeHtml, /내일 9시<\/u> 취소|마지막 시간 취소/);
-assert.match(cancelledChangeHtml, /vsp-change-summary[^>]*>변경: SAM 내일 9시 제외</);
-assert.strictEqual((cancelledChangeHtml.replace(/<div class="vsp-change-summary"[^>]*>.*?<\/div>/, '').match(/내일 9시/g) || []).length, 1);
+assert.match(cancelledChangeHtml, /vsp-updated-tag[^>]*>\[SAM\]</);
+assert.doesNotMatch(cancelledChangeHtml, /vsp-change-summary/);
+assert.strictEqual((cancelledChangeHtml.match(/내일 9시/g) || []).length, 1);
 
 const reviewText = context.__test.asText([{ heading: '주사', reviewNote: '이전 확인 15:03 → 현재 확인 16:12', groups: [] }]);
 assert.ok(reviewText.includes('이전 확인 15:03 → 현재 확인 16:12'));
@@ -266,13 +267,11 @@ readyHtml = context.__test.render(readyView.display, 'inj');
 assert.match(readyHtml, /data-patient-ready="ready" checked/);
 assert.doesNotMatch(readyHtml, /vsp-treatment-prepared/);
 assert.match(readyHtml, /data-ready-confirm/);
-// 이전 값은 변경 요약과 변경 행 설명에만 나온다.
-assert.match(readyHtml, /vsp-change-what[^>]*>17시: 0\.50 mL→0\.70 mL</);
-assert.doesNotMatch(readyHtml.replace(/<div class="vsp-change-summary"[^>]*>.*?<\/div>/, '')
-  .replace(/<span class="vsp-change-what"[^>]*>.*?<\/span>/g, ''), /0\.50 mL|vsp-ready-before|line-through/);
+// 뽑은 뒤 바뀐 약은 환자 옆 [변경] 칸에 약 이름만 적고, 이전 값이나 약별 변경 설명은 보이지 않는다.
+assert.match(readyHtml, /vsp-updated-tag[^>]*>\[SAM\]</);
+assert.doesNotMatch(readyHtml, /vsp-change-what|vsp-change-summary|0\.50 mL|vsp-ready-before|line-through/);
 assert.match(readyHtml, /0.70 mL/);
-assert.strictEqual((readyHtml.replace(/<div class="vsp-change-summary"[^>]*>.*?<\/div>/, '')
-  .replace(/<span class="vsp-change-what"[^>]*>.*?<\/span>/g, '').match(/0.70 mL/g) || []).length, 1);
+assert.strictEqual((readyHtml.match(/0.70 mL/g) || []).length, 1);
 assert.doesNotMatch(readyHtml, /vsp-ready-now/);
 assert.strictEqual(readyView.snapshot.patients.ready.items[0].times.length, 1);
 assert.strictEqual(readySections.snapshot.patients.ready.items[0].times.length, 2);
@@ -474,11 +473,11 @@ Object.assign(skippedNine, { snapshot: JSON.parse(JSON.stringify(tidSnapshot)), 
 skippedNine.snapshot.patients.tid.items[0].times[3].cancelled = true;
 skippedNine[0].groups = context.__test.compareSnapshot(skippedNine.snapshot, skippedNine.previousSnapshot, {}).normal;
 const skippedHtml = context.__test.render(context.__test.injectionDisplay(skippedNine, picked, scoped).display, 'inj');
-assert.match(skippedHtml, /vsp-change-what[^>]*>내일 9시: 뽑은 뒤 제외</);
-assert.match(skippedHtml, /vsp-change-summary[^>]*>변경: SAM 내일 9시 제외</);
+assert.match(skippedHtml, /vsp-updated-tag[^>]*>\[SAM\]</);
+assert.doesNotMatch(skippedHtml, /vsp-change-what|vsp-change-summary|뽑은 뒤 제외/);
 // 선택하지 않은 시간의 변경은 따로 알려준다.
 const otherHtml = context.__test.render(context.__test.injectionDisplay(skippedNine, ['오늘|21'], scoped).display, 'inj');
-assert.match(otherHtml, /선택 안 한 시간 변경: SAM 내일 9시 제외/);
+assert.match(otherHtml, /vsp-updated-tag[^>]*>\[SAM\]</);
 
 // 체크 켜고 끄기: 고른 시간만 기록하고, 전체로 돌아가면 체크가 풀린 채 뽑은 시간을 알려준다.
 const tidFresh = context.__test.injectionDisplay(tidSections, [], {});
@@ -506,8 +505,9 @@ const after = { patients: { w: { ...patient('체중', false, [
   item('Cerenia', '1mpk', 'SC', [['오늘', 18, 18]]),
 ]), weight: '6 kg' } } };
 const weightDrug = context.__test.compareSnapshot(after, before, {}).normal[0].changeSummary;
-assert.deepStrictEqual([...weightDrug], ['체중 5→6 kg', 'SAM 용량 22mpk→20mpk, 0.50 mL→0.60 mL, 경로 IV→SC, 내일 9시 추가',
-  'Cerenia 추가 (18시)', 'Famo 삭제']);
+assert.deepStrictEqual([...weightDrug], ['체중 변경', '주사제 추가', '주사제 제거', 'SAM']);
+assert.match(context.__test.asText([{ heading: '주사', groups: context.__test.compareSnapshot(after, before, {}).normal }]),
+  /\[체중 변경 · 주사제 추가 · 주사제 제거 · SAM\]/);
 // 메모는 복사 글에 함께 들어간다.
 assert.match(context.__test.asText([{ heading: '주사', groups: [{ title: '뽀삐 (5 kg)', cage: 'A1', body: ['SAM'], memo: '밥 안 먹음\n구토 1회' }] }]),
   /뽀삐 \(5 kg\) A1\n  메모: 밥 안 먹음 \/ 구토 1회\n  SAM/);

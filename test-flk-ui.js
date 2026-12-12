@@ -139,9 +139,9 @@ source = source.slice(0, source.lastIndexOf("  if (!location.hostname.endsWith")
     assert.doesNotMatch(await page.locator('.vsp-patient-title').innerText(), /\b5 kg/);
     assert.match(await page.locator('.vsp-treatment').innerText(), /0.76 mL/);
     assert.equal((await page.locator('.vsp-treatment-content').innerText()).match(/0.76 mL/g).length, 1);
-    // 뽑은 뒤 바뀐 내용은 변경 행에 적는다.
-    assert.match(await page.locator('.vsp-change-what').innerText(), /체중 5→5\.2 kg, 0\.73 mL→0\.76 mL/);
-    assert.match(await page.locator('.vsp-change-summary').innerText(), /체중 5→5\.2 kg/);
+    // 뽑은 뒤 바뀐 내용은 환자 옆 [변경] 칸에 종류만 적는다.
+    assert.match(await page.locator('.vsp-updated-tag').innerText(), /체중 변경/);
+    assert.equal(await page.locator('.vsp-change-what, .vsp-change-summary').count(), 0);
     assert.equal(await page.locator('.vsp-ready-now').count(), 0);
     assert.equal(await page.locator('.vsp-treatment-content strong').first().evaluate((el) => getComputedStyle(el).color), 'rgb(37, 54, 50)');
     assert.doesNotMatch(await page.locator('.vsp-treatment-content').innerText(), /0.73 mL|→/);
