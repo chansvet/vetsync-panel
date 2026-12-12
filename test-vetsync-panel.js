@@ -45,7 +45,15 @@ const text = context.__test.asText(sections);
 
 assert.strictEqual(compared.changes, 2);
 assert.deepStrictEqual({ ...compared.changeKinds }, { changed: 2 });
-assert.strictEqual((html.match(/class="vsp-updated-tag"/g) || []).length, 2);
+// 연장 환자는 바뀐 주사제만 [변경] 칸에 적고, 주사제 제거만 있는 퇴원 환자는 퇴원 표시만 남는다.
+assert.deepStrictEqual([...html.matchAll(/class="vsp-updated-tag"[^>]*>\[([^\]]*)\]/g)].map((m) => m[1]), ['주사제 추가 · SAM']);
+assert.ok(text.includes('[연장] [주사제 추가 · SAM]'));
+// 연장만 되고 주사제가 그대로면 [변경] 칸 없이 연장만 보인다(예측한 내일 시간과 달라도 같다).
+const extOld = { patients: { e: patient('연장만', true, [item('SAM', '22mpk', 'IV', [['오늘', 17, 17], ['내일', 1, 101]])]) } };
+const extNow = { patients: { e: patient('연장만', false, [item('SAM', '22mpk', 'IV', [['오늘', 17, 17], ['내일', 9, 109]])]) } };
+const extHtml = context.__test.render([{ heading: '주사', groups: context.__test.compareSnapshot(extNow, extOld, { e: { extended: true } }).normal }]);
+assert.match(extHtml, />연장<\/span>/);
+assert.doesNotMatch(extHtml, /vsp-updated-tag/);
 assert.match(html, /쪼코 .*5\.2 kg.*#12345 · 푸들/);
 assert.match(html, /background:#fef08a[^>]+>연장<\/span>/);
 assert.match(html, /SAM <span[^>]+>20mpk<\/span> IV/);
@@ -267,8 +275,8 @@ readyHtml = context.__test.render(readyView.display, 'inj');
 assert.match(readyHtml, /data-patient-ready="ready" checked/);
 assert.doesNotMatch(readyHtml, /vsp-treatment-prepared/);
 assert.match(readyHtml, /data-ready-confirm/);
-// 뽑은 뒤 바뀐 약은 환자 옆 [변경] 칸에 약 이름만 적고, 이전 값이나 약별 변경 설명은 보이지 않는다.
-assert.match(readyHtml, /vsp-updated-tag[^>]*>\[SAM\]</);
+// mpk 변화 없이 mL만 바뀐 약은 [변경] 칸에 적지 않고, 이전 값이나 약별 변경 설명도 보이지 않는다.
+assert.doesNotMatch(readyHtml, /vsp-updated-tag/);
 assert.doesNotMatch(readyHtml, /vsp-change-what|vsp-change-summary|0\.50 mL|vsp-ready-before|line-through/);
 assert.match(readyHtml, /0.70 mL/);
 assert.strictEqual((readyHtml.match(/0.70 mL/g) || []).length, 1);
@@ -505,9 +513,15 @@ const after = { patients: { w: { ...patient('체중', false, [
   item('Cerenia', '1mpk', 'SC', [['오늘', 18, 18]]),
 ]), weight: '6 kg' } } };
 const weightDrug = context.__test.compareSnapshot(after, before, {}).normal[0].changeSummary;
-assert.deepStrictEqual([...weightDrug], ['체중 변경', '주사제 추가', '주사제 제거', 'SAM']);
+assert.deepStrictEqual([...weightDrug], ['체중 변경', '주사제 추가', 'SAM']);
 assert.match(context.__test.asText([{ heading: '주사', groups: context.__test.compareSnapshot(after, before, {}).normal }]),
-  /\[체중 변경 · 주사제 추가 · 주사제 제거 · SAM\]/);
+  /\[체중 변경 · 주사제 추가 · SAM\]/);
+// 체중 때문에 mL만 바뀐 약은 [변경] 칸에 적지 않는다. mpk가 바뀌면 약 이름을 적는다.
+const weightOnly = { patients: { w: { ...after.patients.w, items: [
+  item('SAM', '22mpk', 'IV', [['오늘', 17, 17]], { calculation: { volume: .6, text: '0.60 mL' } }),
+  item('Famo', '1mpk', 'IV', [['오늘', 21, 21]]),
+] } } };
+assert.deepStrictEqual([...context.__test.compareSnapshot(weightOnly, before, {}).normal[0].changeSummary], ['체중 변경']);
 // 메모는 복사 글에 함께 들어간다.
 assert.match(context.__test.asText([{ heading: '주사', groups: [{ title: '뽀삐 (5 kg)', cage: 'A1', body: ['SAM'], memo: '밥 안 먹음\n구토 1회' }] }]),
   /뽀삐 \(5 kg\) A1\n  메모: 밥 안 먹음 \/ 구토 1회\n  SAM/);

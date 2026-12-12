@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VetSync 처치표 자동 열기
 // @namespace    https://github.com/chansvet
-// @version      2.7.2
+// @version      2.7.3
 // @description  VetSync 화면에 채혈·주사 목록 버튼을 추가합니다. 조회만 하고 차트는 수정하지 않습니다.
 // @match        https://vetsync4.vetu1.com/*
 // @run-at       document-start
@@ -1591,17 +1591,15 @@
     gone.length ? pick(gone) + ' 빠짐' : '',
     ].filter(Boolean);
     };
-    const TAG_ORDER = ['체중 변경', '주사제 추가', '주사제 제거'];
+    const TAG_ORDER = ['체중 변경', '주사제 추가'];
     const orderTags = (tags) => {
     const list = [...new Set(tags)].filter(Boolean);
     return [...TAG_ORDER.filter((tag) => list.includes(tag)), ...list.filter((tag) => !TAG_ORDER.includes(tag))];
     };
-    const changeTag = (prev, item) => {
-    const parts = itemDiffParts(prev, item).filter((part) => /^(?:용량|경로|희석|지시)/.test(part));
-    if (parts.length || timeDiffParts(prev, item).length) return item.drug;
-    const before = prev.calculation?.text || '', after = item.calculation?.text || '';
-    if (before === after) return '';
-    return realWeight(prev.patientWeight) && realWeight(item.patientWeight) && prev.patientWeight !== item.patientWeight ? '체중 변경' : item.drug;
+    const changeTag = (prev, item, ignoreTomorrow = false) => {
+    if (itemDiffParts(prev, item).some((part) => /^(?:용량|경로|희석|지시)/.test(part))) return item.drug;
+    const today = (x) => ({ ...x, times: x.times.filter((t) => !ignoreTomorrow || t.tag !== '내일') });
+    return timeDiffParts(today(prev), today(item)).length ? item.drug : '';
     };
     const excluded = (times) => G0 + '제외: ' + times.map(plainTimeLabel).join(', ') + G1;
     const excludedCancelled = (times) => G0 + cancelled('제외: ' + times.map(plainTimeLabel).join(', ')) + G1;
@@ -1876,7 +1874,7 @@
     if (changed) {
     events += 1;
     patientKinds[prev ? 'changed' : 'added'] = true;
-    summary.push(prev ? changeTag(prev, item) : '주사제 추가');
+    summary.push(prev ? changeTag(prev, item, extended) : '주사제 추가');
     }
     const line = changedItem(item, prev, prev ? 'changed' : 'added');
     (item.conditional ? conds : lines).push(line);
@@ -1887,7 +1885,6 @@
     if (!item.times.some((time) => !time.cancelled)) return;
     events += 1;
     patientKinds.removed = true;
-    summary.push('주사제 제거');
     const line = changedItem(item, null, 'removed');
     (item.conditional ? conds : lines).push(line);
     (item.conditional ? condItems : lineItems).push({ item, removed: true });
@@ -2131,7 +2128,8 @@
     if (!changeGroups.has(key)) changeGroups.set(key, { inactive, labels: [], ids: [] });
     const change = changeGroups.get(key);
     change.labels.push(label); change.ids.push(id);
-    slotTags.push(removed ? '주사제 제거' : (record?.item && !time.cancelled && changeTag(record.item, item)) || item.drug);
+    const slotOnly = (x) => ({ ...x, times: (x.times || []).filter((t) => timeKey(t) === timeKey(time)) });
+    if (!removed) slotTags.push(record?.item && !time.cancelled ? changeTag(slotOnly(record.item), slotOnly(item)) : item.drug);
     });
     const changes = [...changeGroups.values()].map((change) => {
     const completed = change.ids.every((id) => changeIsReady(observations.get(id), completedChanges, id));
@@ -2383,10 +2381,11 @@
     .split(P0).join('<span class="vsp-time-drawn" title="이미 뽑음" style="color:#9ca3af;font-weight:500">✓').split(P1).join('</span>')
     .split('\uE030').join('<strong style="font-weight:750">').split('\uE031').join('</strong>')
     .replace(new RegExp(MAN0 + '(.+?)' + MAN1, 'g'), (_, encoded) => manualHtml(encoded));
+    const changeBadge = (g, fallback) => Array.isArray(g.changeSummary) ? g.changeSummary.join(' · ') : (g.updated ? fallback : '');
     const asText = (sections) => sections.map((s) =>
     s.heading + (s.reviewNote ? '\n' + s.reviewNote : '') + '\n' + s.groups.map((g) =>
     (g.title ? g.title + ' ' + g.cage +
-    (g.status ? ' [' + g.status + ']' : '') + (g.updated ? ' [' + (g.changeSummary?.length ? g.changeSummary.join(' · ') : '처치 업데이트') + ']' : '') +
+    (g.status ? ' [' + g.status + ']' : '') + (changeBadge(g, '처치 업데이트') ? ' [' + changeBadge(g, '처치 업데이트') + ']' : '') +
     (g.preparedTimes ? ' [' + g.preparedTimes + ' 것만 뽑음]' : '') +
     (g.memo ? '\n  메모: ' + g.memo.replace(/\s*\n\s*/g, ' / ') : '') + '\n  ' : '  ') +
     g.body.join('\n  ') + (g.note ? '\n  ' + g.note : '')
@@ -2452,7 +2451,7 @@
     (g.status === '연장' ? 'background:#fef08a;color:#713f12' :
     g.status === '미연장' ? 'background:#f3f4f6;color:#4b5563;border:1px solid #d1d5db' :
     'background:#fef2f2;color:#b42318;border:1px solid #fecaca;text-decoration:line-through') + '">' + esc(g.status) + '</span>' : '') +
-    (g.updated ? ' <span class="vsp-updated-tag" style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #f59e0b;border-radius:3px;background:#fffbeb;color:#92400e;font-size:12px;font-weight:800">[' + esc(g.changeSummary?.length ? g.changeSummary.join(' · ') : '변경') + ']</span>' : '') +
+    (changeBadge(g, '변경') ? ' <span class="vsp-updated-tag" style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #f59e0b;border-radius:3px;background:#fffbeb;color:#92400e;font-size:12px;font-weight:800">[' + esc(changeBadge(g, '변경')) + ']</span>' : '') +
     (g.preparedTimes ? ' <b class="vsp-partial-ready" style="display:inline-block;white-space:nowrap;padding:0 6px;border:1px solid #93c5fd;border-radius:4px;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:800;line-height:18px">' +
     esc(g.preparedTimes + ' 것만 뽑음') + '</b>' : '') + '</div>' : '') +
     (showMemo ? '<div class="vsp-memo-row" style="margin:2px 0 4px"><textarea data-patient-memo="' + encodeURIComponent(g.pid) + '" rows="1" placeholder="인계 메모" aria-label="' +
