@@ -5,7 +5,7 @@ const vm = require('vm');
 let source = fs.readFileSync('vetsync-panel.src.js', 'utf8');
 source = source.replace(
   "  if (!location.hostname.endsWith('vetsync4.vetu1.com')) {\n    alert('VetSync 화면에서 눌러주세요.');\n  } else if (window.__VETSYNC_BUTTON) {\n    mountButton();\n    // 화면이 다시 그려지면서 버튼이 사라질 수 있으므로 주기적으로 확인한다\n    setInterval(mountButton, 3000);\n  } else {\n    open();\n  }",
-  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, togglePatientReady, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady };'
+  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, togglePatientReady, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady, prunePanelStorage, writeReviewStorage, storageUsage };'
 );
 const context = {};
 vm.createContext(context);
@@ -410,14 +410,14 @@ assert.ok(context.__test.redoInjectionReview('2026-10-07'));
 assert.deepStrictEqual(JSON.parse(stored.get(readyStorageKey)), JSON.parse(JSON.stringify(reviewed)));
 assert.ok(context.__test.undoInjectionReview('2026-10-07'));
 assert.deepStrictEqual(JSON.parse(stored.get(readyStorageKey)), undoneRecords);
-// A failed history write must roll back both comparison and preparation records.
-const beforeHistoryFailure = [...stored];
+// 되돌리기 기록만 저장되지 않으면 그 기록을 비우고 비교 기준과 준비 기록은 저장한다.
 context.localStorage.setItem = (key, value) => {
   if (key.startsWith('vetsync-review-history')) throw new Error('Storage full');
   stored.set(key, value);
 };
-assert.strictEqual(context.__test.saveInjectionReview('2026-10-07', laterChange, reviewed), false);
-assert.deepStrictEqual([...stored], beforeHistoryFailure);
+assert.strictEqual(context.__test.saveInjectionReview('2026-10-07', laterChange, reviewed), true);
+assert.deepStrictEqual(JSON.parse(stored.get(readyStorageKey)), JSON.parse(JSON.stringify(reviewed)));
+assert.ok(![...stored.keys()].some((key) => key.startsWith('vetsync-review-history')));
 context.localStorage.setItem = (key, value) => stored.set(key, value);
 for (let n = 0; n < 12; n++) assert.ok(context.__test.saveInjectionReview('2026-10-07', laterChange, reviewed));
 assert.strictEqual(context.__test.loadReviewHistory('2026-10-07').length, 10);
@@ -525,6 +525,106 @@ assert.deepStrictEqual([...context.__test.compareSnapshot(weightOnly, before, {}
 // 메모는 복사 글에 함께 들어간다.
 assert.match(context.__test.asText([{ heading: '주사', groups: [{ title: '뽀삐 (5 kg)', cage: 'A1', body: ['SAM'], memo: '밥 안 먹음\n구토 1회' }] }]),
   /뽀삐 \(5 kg\) A1\n  메모: 밥 안 먹음 \/ 구토 1회\n  SAM/);
+
+// 저장 공간: 지난 날짜의 패널 기록과 예전 키만 지우고, VetSync 화면 키와 오늘 기록은 남긴다.
+{
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dayText = (offset) => { const d = new Date(); d.setDate(d.getDate() + offset); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+  const today = dayText(0), yesterday = dayText(-1), old = dayText(-5), older = dayText(-20);
+  // 키 목록·크기 제한을 흉내 내는 저장소. 제한을 넘으면 브라우저처럼 QuotaExceededError를 던진다.
+  const quotaStorage = (limit) => {
+    const map = new Map();
+    const size = () => [...map].reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+    return { map,
+      get length() { return map.size; }, key: (i) => [...map.keys()][i] ?? null,
+      getItem: (k) => map.has(k) ? map.get(k) : null, removeItem: (k) => { map.delete(k); },
+      setItem: (k, v) => {
+        const before = map.get(k);
+        map.set(k, String(v));
+        if (size() > limit) {
+          if (before === undefined) map.delete(k); else map.set(k, before);
+          const error = new Error('quota'); error.name = 'QuotaExceededError'; throw error;
+        }
+      } };
+  };
+  const big = 'x'.repeat(2000);
+  const fill = (storage) => {
+    storage.map.set('auth-storage', JSON.stringify({ state: { token: big } }));
+    storage.map.set('hospital-context', JSON.stringify({ state: { hospitalId: 7 } }));
+    storage.map.set('vetsync-injection-baseline-v1:7:2026-09-13', big);
+    storage.map.set('vetsync-manual-dose-v1:7:p1:sam', '0.5');
+    storage.map.set('vetsync-injection-baseline-v3:7:' + older, big);
+    storage.map.set('vetsync-injection-baseline-v3:7:' + yesterday, big);
+    storage.map.set('vetsync-injection-baseline-v3:7:' + today, big);
+    storage.map.set('vetsync-prepared-v1:7:' + old, big);
+    storage.map.set('vetsync-prepared-v1:7:' + today, '{"@patient:p1":{"pid":"p1","completed":true,"patient":{}}}');
+    storage.map.set('vetsync-preparation-archive-v1:7:' + older, big);
+    storage.map.set('vetsync-preparation-archive-v1:7:' + old, big);
+    storage.map.set('vetsync-preparation-archive-v1:7:' + yesterday, big);
+    storage.map.set('vetsync-review-history-v1:7', JSON.stringify({ date: older, entries: [], redo: [] }));
+    storage.map.set('vetsync-drug-concentrations-v1', '{"SAM":{"value":150,"unit":"mg"}}');
+  };
+  const quota = quotaStorage(1e9);
+  context.localStorage = quota;
+  fill(quota);
+  context.__test.prunePanelStorage(0);
+  assert.deepStrictEqual([...quota.map.keys()].sort(), ['auth-storage', 'hospital-context',
+    'vetsync-drug-concentrations-v1', 'vetsync-injection-baseline-v3:7:' + today, 'vetsync-injection-baseline-v3:7:' + yesterday,
+    'vetsync-prepared-v1:7:' + today, 'vetsync-preparation-archive-v1:7:' + old, 'vetsync-preparation-archive-v1:7:' + yesterday].sort());
+
+  // 공간이 꽉 찼을 때 준비 기록을 저장하면 오래된 패널 기록을 지우고 다시 저장한다(알림 없이 성공).
+  const sizing = quotaStorage(1e9);
+  fill(sizing);
+  context.localStorage = sizing;
+  const filled = context.__test.storageUsage().total;
+  assert.ok(context.__test.storageUsage().panel < filled);
+  const readyValue = JSON.stringify({ '@patient:p1': { pid: 'p1', completed: true, patient: {} }, '@patient:p2': { pid: 'p2', completed: true, patient: {} } });
+  const reviewToday = JSON.stringify({ date: today, entries: [{ kind: 'bulk', beforeBaseline: null, afterBaseline: big, readyChanges: {} }], redo: [] });
+  const roomy = quotaStorage(filled + 100);
+  fill(roomy);
+  roomy.map.set('vetsync-review-history-v1:7', reviewToday);
+  context.localStorage = roomy;
+  const archiveValue = JSON.stringify({ a: big });
+  assert.strictEqual(context.__test.writeReviewStorage([
+    ['vetsync-prepared-v1:7:' + today, readyValue],
+    ['vetsync-preparation-archive-v1:7:' + today, archiveValue],
+  ]), true);
+  assert.strictEqual(roomy.map.get('vetsync-prepared-v1:7:' + today), readyValue);
+  assert.strictEqual(roomy.map.get('vetsync-preparation-archive-v1:7:' + today), archiveValue);
+  assert.strictEqual(roomy.map.get('vetsync-injection-baseline-v3:7:' + today), big);
+  assert.strictEqual(roomy.map.get('vetsync-review-history-v1:7'), reviewToday);
+  assert.ok(roomy.map.has('auth-storage') && roomy.map.has('hospital-context') && roomy.map.has('vetsync-drug-concentrations-v1'));
+  assert.ok(!roomy.map.has('vetsync-preparation-archive-v1:7:' + older));
+  // 그래도 모자라면 되돌리기 기록과 지난 보관본까지 줄여서 저장한다.
+  const squeezed = quotaStorage(filled - 6500);
+  fill(squeezed);
+  squeezed.map.set('vetsync-review-history-v1:7', reviewToday);
+  context.localStorage = squeezed;
+  assert.strictEqual(context.__test.writeReviewStorage([['vetsync-prepared-v1:7:' + today, readyValue]]), true);
+  assert.strictEqual(squeezed.map.get('vetsync-prepared-v1:7:' + today), readyValue);
+  assert.ok(squeezed.map.has('auth-storage') && squeezed.map.has('vetsync-injection-baseline-v3:7:' + today));
+  // 공간이 아무리 부족해도 VetSync 키와 오늘 기록은 지우지 않고, 저장 실패만 알린다.
+  const full = quotaStorage(0);
+  fill(full);
+  context.localStorage = full;
+  assert.strictEqual(context.__test.writeReviewStorage([['vetsync-prepared-v1:7:' + today, readyValue]]), false);
+  assert.ok(full.map.has('auth-storage') && full.map.has('hospital-context') && full.map.has('vetsync-injection-baseline-v3:7:' + today));
+  assert.ok(full.map.get('vetsync-prepared-v1:7:' + today).includes('@patient:p1'));
+  assert.ok(![...full.map.keys()].some((key) => key.startsWith('vetsync-preparation-archive-v1:')));
+  assert.ok(!full.map.has('vetsync-review-history-v1:7'));
+
+  // 개별 변경 확인은 전후 기준 목록이 같으므로 한 번만 저장하고, 불러올 때 되살린다.
+  const compact = quotaStorage(1e9);
+  compact.map.set('hospital-context', JSON.stringify({ state: { hospitalId: 7 } }));
+  compact.map.set('vetsync-injection-baseline-v3:7:' + today, big);
+  context.localStorage = compact;
+  assert.ok(context.__test.saveInjectionReview(today, null, { '@patient:p1': { pid: 'p1', completed: true, patient: {} } }, 'individual'));
+  assert.strictEqual(compact.map.get('vetsync-review-history-v1:7').split(big).length - 1, 1);
+  const [entry] = context.__test.loadReviewHistory(today);
+  assert.strictEqual(entry.afterBaseline, big);
+  assert.strictEqual(entry.beforeBaseline, big);
+  assert.ok(context.__test.undoInjectionReview(today));
+}
 
 context.__test.yesterdayWeights('2026-09-12', ['previous-weight']).then((weights) => {
   assert.strictEqual(weights.get('previous-weight'), '5.15 kg');

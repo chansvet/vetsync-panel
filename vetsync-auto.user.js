@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VetSync 처치표 자동 열기
 // @namespace    https://github.com/chansvet
-// @version      2.7.3
+// @version      2.7.4
 // @description  VetSync 화면에 채혈·주사 목록 버튼을 추가합니다. 조회만 하고 차트는 수정하지 않습니다.
 // @match        https://vetsync4.vetu1.com/*
 // @run-at       document-start
@@ -1926,8 +1926,7 @@
     const memos = loadMemos();
     if (String(text).trim()) memos[pid] = { text: String(text), at: new Date().toISOString() };
     else delete memos[pid];
-    try { localStorage.setItem(memoKey(), JSON.stringify(memos)); return memos[pid] || null; }
-    catch (_) { return false; }
+    return storageSet(memoKey(), JSON.stringify(memos)) ? memos[pid] || null : false;
     };
     const preparationArchiveKey = (date) => 'vetsync-preparation-archive-v1:' + currentHospitalId() + ':' + date;
     const loadPreparationArchive = (date) => {
@@ -1956,8 +1955,7 @@
     catch (_) { return {}; }
     };
     const saveReady = (date, records) => {
-    try { localStorage.setItem(readyKey(date), JSON.stringify(records)); return true; }
-    catch (_) { return false; }
+    return storageSet(readyKey(date), JSON.stringify(records));
     };
     const patientReadyKey = (pid) => '@patient:' + pid;
     const preparedScope = (records, pid) => {
@@ -2174,7 +2172,8 @@
     const loadReviewState = (date) => {
     try {
     const saved = JSON.parse(localStorage.getItem(reviewHistoryKey()) || 'null');
-    const clean = (history) => Array.isArray(history) ? history.filter((entry) => entry && entry.readyChanges &&
+    const expand = (entry) => entry?.sameBaseline ? { ...entry, afterBaseline: entry.beforeBaseline, sameBaseline: undefined } : entry;
+    const clean = (history) => Array.isArray(history) ? history.map(expand).filter((entry) => entry && entry.readyChanges &&
     ['bulk', 'individual'].includes(entry.kind) &&
     (entry.beforeBaseline === null || typeof entry.beforeBaseline === 'string') &&
     (entry.afterBaseline === null || typeof entry.afterBaseline === 'string')).slice(-10) : [];
@@ -2182,18 +2181,101 @@
     } catch (_) { return { entries: [], redo: [] }; }
     };
     const loadReviewHistory = (date) => loadReviewState(date).entries;
+    const compactReview = (entry) => entry.afterBaseline === entry.beforeBaseline && entry.beforeBaseline !== null ?
+    { ...entry, afterBaseline: undefined, sameBaseline: true } : entry;
     const reviewHistoryValue = (date, history, forward = []) => {
-    const entries = history.slice(-10);
-    const redo = forward.slice(-10);
+    const entries = history.slice(-10).map(compactReview);
+    const redo = forward.slice(-10).map(compactReview);
     let value = JSON.stringify({ date, entries, redo });
-    while (entries.length + redo.length > 1 && value.length > 500000) {
+    while (entries.length + redo.length > 1 && value.length > 200000) {
     if (entries.length) entries.shift();
     else redo.shift();
     value = JSON.stringify({ date, entries, redo });
     }
     return value;
     };
-    const writeReviewStorage = (updates) => {
+    const PANEL_DATED = [
+    ['vetsync-injection-baseline-v3:', 'today'],
+    ['vetsync-prepared-v1:', 'today'],
+    ['vetsync-preparation-archive-v1:', 'archive'],
+    ];
+    const PANEL_LEGACY = ['vetsync-injection-baseline-v1:', 'vetsync-injection-baseline-v2:', 'vetsync-manual-dose-v1:', 'vetsync-injection-monitor-v1'];
+    const REVIEW_PREFIX = 'vetsync-review-history-v1:';
+    const CHANGE_PREFIX = 'vetsync-changed-preparation-v1:';
+    const MEMO_PREFIX = 'vetsync-handoff-memo-v1:';
+    const PRUNE_LEVELS = [
+    { today: 2, archive: 7, history: 10 },
+    { today: 1, archive: 3, history: 3 },
+    { today: 1, archive: 1, history: 1 },
+    { today: 1, archive: 0, history: 0 },
+    ];
+    const storageKeys = () => {
+    const keys = [];
+    try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key != null) keys.push(key);
+    }
+    } catch (_) { /* 목록을 못 읽으면 아무것도 지우지 않는다. */ }
+    return keys;
+    };
+    const storageUsage = () => {
+    let panel = 0, total = 0;
+    storageKeys().forEach((key) => {
+    let size = key.length;
+    try { size += (localStorage.getItem(key) || '').length; } catch (_) { /* 읽지 못한 값은 세지 않는다. */ }
+    total += size;
+    if (key.startsWith('vetsync-')) panel += size;
+    });
+    return { panel, total };
+    };
+    const trimReviewValue = (value, count) => {
+    try {
+    const saved = JSON.parse(value);
+    const entries = Array.isArray(saved?.entries) && count > 0 ? saved.entries.slice(-count) : [];
+    return JSON.stringify({ date: saved?.date, entries, redo: [] });
+    } catch (_) { return value; }
+    };
+    const prunePanelStorage = (level = 0, keep = [], today = ymd(new Date())) => {
+    const rule = PRUNE_LEVELS[Math.min(level, PRUNE_LEVELS.length - 1)];
+    const from = (days) => days > 0 ? shift(today, 1 - days) : '9999-12-31';
+    const protect = new Set(keep);
+    const read = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; } };
+    const removed = [];
+    const drop = (key) => { try { localStorage.removeItem(key); removed.push(key); } catch (_) { /* 다음 키로 넘어간다. */ } };
+    storageKeys().forEach((key) => {
+    if (protect.has(key) || !key.startsWith('vetsync-')) return;
+    if (PANEL_LEGACY.some((prefix) => key.startsWith(prefix))) return drop(key);
+    const dated = PANEL_DATED.find(([prefix]) => key.startsWith(prefix));
+    if (dated) {
+    const date = (key.match(/:(\d{4}-\d{2}-\d{2})$/) || [])[1];
+    if (date && date < today && date < from(rule[dated[1]])) drop(key);
+    return;
+    }
+    if (key.startsWith(REVIEW_PREFIX) || key.startsWith(CHANGE_PREFIX)) {
+    const saved = read(key);
+    if (!saved || typeof saved.date !== 'string' || saved.date < from(rule.today)) return drop(key);
+    if (key.startsWith(REVIEW_PREFIX) && level > 0) {
+    if (rule.history <= 0) return drop(key);
+    try { localStorage.setItem(key, trimReviewValue(localStorage.getItem(key), rule.history)); } catch (_) { drop(key); }
+    }
+    return;
+    }
+    if (key.startsWith(MEMO_PREFIX)) {
+    const saved = read(key);
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return drop(key);
+    const limit = Date.now() - 7 * 24 * 3600 * 1000;
+    const kept = Object.fromEntries(Object.entries(saved).filter(([, memo]) =>
+    memo && typeof memo.text === 'string' && memo.text && new Date(memo.at).getTime() > limit));
+    if (!Object.keys(kept).length) return drop(key);
+    if (Object.keys(kept).length < Object.keys(saved).length) {
+    try { localStorage.setItem(key, JSON.stringify(kept)); } catch (_) { /* 다음 정리 때 다시 시도한다. */ }
+    }
+    }
+    });
+    return removed;
+    };
+    const writeStorageOnce = (updates) => {
     const written = [];
     try {
     updates.forEach(([key, value]) => {
@@ -2212,6 +2294,24 @@
     });
     return false;
     }
+    };
+    const writeReviewStorage = (updates) => {
+    if (writeStorageOnce(updates)) return true;
+    const keep = updates.map(([key]) => key);
+    for (let level = 0; level < PRUNE_LEVELS.length; level += 1) {
+    prunePanelStorage(level, keep);
+    const rule = PRUNE_LEVELS[level];
+    const shrunk = updates.map(([key, value]) => [key, level > 0 && value !== null && key.startsWith(REVIEW_PREFIX) ?
+    (rule.history > 0 ? trimReviewValue(value, rule.history) : null) : value]);
+    if (writeStorageOnce(shrunk)) return true;
+    }
+    return false;
+    };
+    const storageSet = (key, value) => writeReviewStorage([[key, value]]);
+    const storageAlert = (message) => {
+    const usage = storageUsage();
+    const mb = (n) => (n * 2 / 1048576).toFixed(1);
+    alert(message + '\n오래된 패널 기록을 지워도 공간이 부족합니다. (사용 중: 전체 ' + mb(usage.total) + 'MB, 이 중 패널 ' + mb(usage.panel) + 'MB)');
     };
     const saveInjectionReview = (date, snapshot, records, kind = 'bulk') => {
     try {
@@ -2266,8 +2366,7 @@
     catch (_) { return null; }
     };
     const saveBaseline = (date, snapshot) => {
-    try { localStorage.setItem(baselineKey(date), JSON.stringify(snapshot)); }
-    catch (_) { /* 저장이 막혀도 목록 자체는 계속 보여준다. */ }
+    storageSet(baselineKey(date), JSON.stringify(snapshot));
     }
     async function injections(date, force = false) {
     const next = shift(date, 1);
@@ -2533,6 +2632,7 @@
     } },
     ];
     function open() {
+    prunePanelStorage(0);
     const old = document.getElementById('vsp');
     if (old) old.remove();
     const box = document.createElement('div');
@@ -2544,7 +2644,7 @@
     '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
     '<span class="vsp-brand">VETSYNC</span>' +
     '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.6.9</span>' +
+    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.4</span>' +
     '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
     '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
     '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';
@@ -2758,14 +2858,12 @@
     result: calculateFlk(Number(entry.weight), includeLoading, ampules, entry.rate ?? null, maxBag, species) || calculateFlk(Number(entry.weight), includeLoading, ampules, null, maxBag, species) };
     }).filter((entry) => entry.result);
     const saveFlkState = () => {
-    try {
-    localStorage.setItem(flkStateKey, JSON.stringify({
+    storageSet(flkStateKey, JSON.stringify({
     date: todayKey,
     entries: flkEntries.map((entry) => ({ name: entry.name, weight: entry.result.weight, includeLoading: entry.includeLoading,
     ampules: entry.ampules, rate: entry.result.rate, maxBag: entry.maxBag, species: entry.species, pid: entry.pid })),
     draft: flkDraft,
     }));
-    } catch (_) { /* 저장 공간을 쓸 수 없어도 현재 화면은 유지한다. */ }
     };
     const refreshInjectionComparison = (sections) => {
     const compared = compareSnapshot(sections.snapshot, sections.previousSnapshot, sections.states || {});
@@ -2945,7 +3043,7 @@
     const prefix = 'vetsync-calculator:' + currentHospitalId() + ':';
     const calculator = mountCalculator(body.querySelector('#vsp-calculator-frame'), {
     getItem: (key) => localStorage.getItem(prefix + key),
-    setItem: (key, value) => localStorage.setItem(prefix + key, value),
+    setItem: (key, value) => { if (!storageSet(prefix + key, String(value))) throw new Error('저장 공간 부족'); },
     removeItem: (key) => localStorage.removeItem(prefix + key),
     });
     body.querySelector('#vsp-calc-patient').onchange = (event) => {
@@ -3065,8 +3163,7 @@
     const next = { ...savedConcentrations };
     if (reset) delete next[concentrationDrug];
     else next[concentrationDrug] = { value, unit };
-    try { localStorage.setItem(concentrationKey, JSON.stringify(next)); }
-    catch (_) { error.textContent = '역가를 저장할 수 없습니다. 브라우저 저장 공간을 확인하세요.'; return; }
+    if (!storageSet(concentrationKey, JSON.stringify(next))) { error.textContent = '역가를 저장할 수 없습니다. 브라우저 저장 공간을 확인하세요.'; return; }
     savedConcentrations = next;
     doseEngine.setConcentration(concentrationDrug, reset ? null : value, unit);
     Object.keys(sections.snapshot?.patients || {}).forEach((pid) => refreshLocalInjectionPatient(sections, pid));
@@ -3109,7 +3206,7 @@
     const saved = writeReviewStorage([[readyKey(date), JSON.stringify(records)],
     [changeReadyKey(), JSON.stringify({ date, checks: changes })],
     [preparationArchiveKey(date), JSON.stringify(archive)]]);
-    if (!saved) alert('준비 기록을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
+    if (!saved) storageAlert('준비 기록을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
     paint(id, sections);
     };
     body.querySelectorAll('[data-patient-ready]').forEach((checkbox) => {
@@ -3147,7 +3244,7 @@
     });
     if (!writeReviewStorage([[changeReadyKey(), JSON.stringify({ date, checks: next })],
     [preparationArchiveKey(date), JSON.stringify(archive)]])) {
-    alert('변경분 준비 기록을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
+    storageAlert('변경분 준비 기록을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
     }
     paint(id, sections);
     };
@@ -3158,7 +3255,7 @@
     const records = loadReady(date);
     const fresh = injectionDisplay(sections, selectedInjectionTimes, records);
     if (!saveInjectionReview(date, null, acknowledgePrepared(fresh, records, keys), 'individual')) {
-    alert('변경 확인을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
+    storageAlert('변경 확인을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
     return;
     }
     paint(id, sections);
@@ -3173,7 +3270,7 @@
     const fresh = injectionDisplay(sections, '', records);
     const next = acknowledgePrepared(fresh, records);
     if (!saveInjectionReview(date, sections.snapshot, next)) {
-    alert('변경 확인을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
+    storageAlert('변경 확인을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
     return;
     }
     sections.previousSnapshot = JSON.parse(JSON.stringify(sections.snapshot));
