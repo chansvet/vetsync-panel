@@ -1904,6 +1904,13 @@ if (String(text).trim()) memos[pid] = { text: String(text), at: new Date().toISO
 else delete memos[pid];
 return storageSet(memoKey(), JSON.stringify(memos)) ? memos[pid] || null : false;
 };
+const memoResetKey = () => 'vetsync-handoff-memo-reset-v1:' + currentHospitalId();
+const resetMemosForDay = (date) => {
+try { if (localStorage.getItem(memoResetKey()) === date) return 0; } catch (_) { return 0; }
+const count = Object.keys(loadMemos()).length;
+if (!writeReviewStorage([[memoKey(), null], [memoResetKey(), date]])) return 0;
+return count;
+};
 const preparationArchiveKey = (date) => 'vetsync-preparation-archive-v1:' + currentHospitalId() + ':' + date;
 const loadPreparationArchive = (date) => {
 try { return JSON.parse(localStorage.getItem(preparationArchiveKey(date)) || localStorage.getItem(readyKey(date)) || '{}'); }
@@ -2342,7 +2349,7 @@ try { return JSON.parse(localStorage.getItem(baselineKey(date))) || null; }
 catch (_) { return null; }
 };
 const saveBaseline = (date, snapshot) => {
-storageSet(baselineKey(date), JSON.stringify(snapshot));
+return storageSet(baselineKey(date), JSON.stringify(snapshot));
 }
 async function injections(date, force = false) {
 const next = shift(date, 1);
@@ -2389,7 +2396,11 @@ pickInj(c, today.details[i], date, NEXT, '내일', false, weightFor(c))
 const snapshot = makeSnapshot(rows);
 let previous = loadBaseline(date);
 const firstCheck = !previous;
-if (!previous) { saveBaseline(date, snapshot); previous = snapshot; }
+let memosCleared = 0;
+if (!previous) {
+if (saveBaseline(date, snapshot)) memosCleared = resetMemosForDay(date);
+previous = snapshot;
+}
 const g = compareSnapshot(snapshot, previous, states);
 const out = [{ heading: date + ' 17시 ~ ' + next + ' 15시 주사', groups: g.normal }];
 out[0].reviewNote = firstCheck ? '현재 확인 ' + checkedTime(snapshot.checkedAt) :
@@ -2402,6 +2413,7 @@ out.previousSnapshot = previous;
 out.states = states;
 out.baselineKey = baselineKey(date);
 out.firstCheck = firstCheck;
+out.memosCleared = memosCleared;
 return out;
 }
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2620,7 +2632,7 @@ box.innerHTML =
 '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
 '<span class="vsp-brand">VETSYNC</span>' +
 '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-'<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.4</span>' +
+'<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.5</span>' +
 '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
 '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
 '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';
@@ -3101,7 +3113,7 @@ const selectedNote = view && selectedInjectionTimes.length ?
 esc(keyTimesText(selectedInjectionTimes) + ' 주사만 보는 중 · 체크하면 이 시간 것만 뽑은 것으로 기록') + '</div>' : '';
 const firstCheck = id === 'inj' && sections.firstCheck ?
 '<div class="vsp-first-check" style="margin:0 -16px;padding:8px 16px;background:#ecfdf5;border-bottom:1px solid #a7f3d0;color:#065f46;font-weight:700">' +
-'오늘 첫 확인 · 기준 목록 저장됨</div>' : '';
+'오늘 첫 확인 · 기준 목록 저장됨' + (sections.memosCleared ? ' · 전날 인계 메모 ' + sections.memosCleared + '개 비움' : '') + '</div>' : '';
 const changes = id === 'inj' && changedPatientIds.size ?
 '<div class="vsp-changebar" style="margin:0 -16px;padding:10px 16px;background:#f8fafc;border-bottom:1px solid #cbd5e1;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
 '<strong style="color:#92400e">[변경] ' + changedPatientIds.size + '명</strong><span style="flex:1"></span>' +
