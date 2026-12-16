@@ -2131,7 +2131,9 @@
         view.display.forEach((section) => section.groups.forEach((group) => {
           const memo = memoFor(memos, group);
           group.memo = memo?.text || '';
-          group.memoAt = memo?.at ? checkedTime(memo.at) : '';
+          // 오늘 쓴 메모가 아니면 날짜도 함께 보여 준다.
+          const memoDay = memo?.at && !Number.isNaN(new Date(memo.at).getTime()) ? ymd(new Date(memo.at)) : '';
+          group.memoAt = memo?.at ? (memoDay && memoDay !== ymd(new Date()) ? memoDay.slice(5).replace('-', '/') + ' ' : '') + checkedTime(memo.at) : '';
         }));
       }
       const ordered = sortSections(view ? view.display : sections, sortMode);
