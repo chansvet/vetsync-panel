@@ -1999,7 +1999,7 @@
     if (!patient) return null;
     const times = !chosen.length || scope === 'all' ? null : [...new Set([...(scope instanceof Set ? scope : []), ...chosen])];
     next[patientReadyKey(pid)] = { pid, patient: { ...patient, items: [] }, completed: true, preparedAt,
-    ...(times && activeKeys.some((key) => !times.includes(key)) ? { times } : {}) };
+    ...(times ? { times } : {}) };
     own.filter((entry) => inSel(entry.time)).forEach((entry) => {
     next[entry.id] = { pid, patient: { ...entry.patient, items: [] },
     item: { ...entry.item, times: [entry.time] }, time: entry.time, signature: entry.signature, preparedAt };

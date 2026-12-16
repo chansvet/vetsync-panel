@@ -1001,7 +1001,9 @@
       if (!patient) return null;
       const times = !chosen.length || scope === 'all' ? null : [...new Set([...(scope instanceof Set ? scope : []), ...chosen])];
       next[patientReadyKey(pid)] = { pid, patient: { ...patient, items: [] }, completed: true, preparedAt,
-        ...(times && activeKeys.some((key) => !times.includes(key)) ? { times } : {}) };
+        // 시간을 골라 체크했으면 지금 다른 시간이 없어도 고른 시간을 적어 둔다.
+        // 그래야 나중에 다른 시간 주사가 추가돼도 '○시 것만 뽑음'이 남고, 새 주사가 뽑은 것으로 잡히지 않는다.
+        ...(times ? { times } : {}) };
       own.filter((entry) => inSel(entry.time)).forEach((entry) => {
         next[entry.id] = { pid, patient: { ...entry.patient, items: [] },
           item: { ...entry.item, times: [entry.time] }, time: entry.time, signature: entry.signature, preparedAt };

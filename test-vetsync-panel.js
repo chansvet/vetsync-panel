@@ -495,10 +495,11 @@ assert.deepStrictEqual([...toggled['@patient:tid'].times], picked);
 assert.strictEqual(Object.keys(toggled).filter((key) => key !== '@patient:tid').length, 3);
 assert.strictEqual(context.__test.injectionDisplay(tidSections, [], toggled).display[0].groups[0].preparedTimes, '17시·내일 1시·내일 9시');
 toggled = context.__test.togglePatientReady(toggled, 'tid', ['오늘|21'], true, tidFresh.entries.values(), tidPatient, 'T');
-assert.strictEqual(toggled['@patient:tid'].times, undefined);
+// 시간을 골라 모두 뽑아도 뽑은 시간을 적어 둔다. 지금 있는 시간은 모두 덮으니 체크로 보인다.
+assert.deepStrictEqual([...toggled['@patient:tid'].times].sort(), ['내일|1', '내일|9', '오늘|17', '오늘|21']);
 assert.strictEqual(context.__test.injectionDisplay(tidSections, [], toggled).display[0].groups[0].prepared, true);
 toggled = context.__test.togglePatientReady(toggled, 'tid', ['내일|1'], false, tidFresh.entries.values(), tidPatient, 'T');
-assert.deepStrictEqual([...toggled['@patient:tid'].times], ['오늘|17', '오늘|21', '내일|9']);
+assert.deepStrictEqual([...toggled['@patient:tid'].times].sort(), ['내일|9', '오늘|17', '오늘|21']);
 assert.ok(!Object.keys(toggled).some((key) => key.includes('내일|1')));
 toggled = context.__test.togglePatientReady(toggled, 'tid', [], false, tidFresh.entries.values(), tidPatient, 'T');
 assert.strictEqual(Object.keys(toggled).length, 0);
@@ -692,6 +693,24 @@ assert.match(context.__test.asText([{ heading: '주사', groups: [{ title: '뽀�
   const html = T.render(T.injectionDisplay(sectionsFor(after, base), '', all).display, 'inj');
   assert.doesNotMatch(html, /data-ready-confirm|data-change-prepared/);
   assert.match(html, /data-patient-ready="two" checked/);
+}
+
+// 5시 주사만 고른 채 체크했는데 그때 환자에게 5시 주사뿐이면 기록에 시간이 빠져 '전체 뽑음'이 됐다.
+// 그래서 나중에 21시 주사가 추가되면 그것까지 뽑은 것으로 보이고 '17시 것만 뽑음' 표시가 사라졌다.
+{
+  const T = context.__test;
+  const one = (drug, hours) => item(drug, '1mpk', 'IV', hours.map((h) => ['오늘', h, h]), { calculation: { volume: .5, text: '0.5 mL' } });
+  const before = { checkedAt: '2026-10-07T06:00:00Z', patients: { five: patient('five', false, [one('SAM', [17])]) } };
+  const after = { checkedAt: '2026-10-07T08:00:00Z', patients: { five: patient('five', false, [one('SAM', [17]), one('Maro', [21])]) } };
+  const sectionsFor = (now, base) => { const s = [{ heading: '주사', groups: [] }]; s.snapshot = now; s.previousSnapshot = base; s.states = {}; return s; };
+  const fresh = T.injectionDisplay(sectionsFor(before, before), [], {});
+  const records = T.togglePatientReady({}, 'five', ['오늘|17'], true, fresh.entries.values(), before.patients.five);
+  assert.deepStrictEqual([...records['@patient:five'].times], ['오늘|17']);
+  assert.strictEqual(T.injectionDisplay(sectionsFor(before, before), [], records).display[0].groups[0].prepared, true);
+  const later = T.injectionDisplay(sectionsFor(after, before), [], records).display[0].groups[0];
+  assert.strictEqual(later.prepared, false);
+  assert.strictEqual(later.preparedTimes, '17시');
+  assert.match(T.render(T.injectionDisplay(sectionsFor(after, before), [], records).display, 'inj'), /17시 것만 뽑음/);
 }
 
 context.__test.yesterdayWeights('2026-09-12', ['previous-weight']).then((weights) => {
