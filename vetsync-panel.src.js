@@ -827,7 +827,7 @@
     a.note === b.note && a.instruction === b.instruction &&
     a.times.map(timeStateKey).join(',') === b.times.map(timeStateKey).join(',');
 
-  function compareSnapshot(current, previous, states) {
+  function compareSnapshot(current, previous, states, byId = false) {
     const normal = [], cond = [];
     let events = 0;
     let changedPatients = 0;
@@ -860,7 +860,11 @@
       const used = new Set();
       const lines = [], conds = [], lineItems = [], condItems = [];
       currentItems.forEach((item) => {
-        let pi = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match && sameItem(candidate, item));
+        // 준비 번호를 맞춘 목록이면 같은 번호를 가진 줄끼리 먼저 짝짓는다.
+        const ids = byId ? new Set(item.times.map((time) => time.preparationId).filter(Boolean)) : null;
+        let pi = ids && ids.size ? oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match &&
+          candidate.times.some((time) => ids.has(time.preparationId))) : -1;
+        if (pi < 0) pi = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match && sameItem(candidate, item));
         if (pi < 0) pi = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match);
         const prev = pi >= 0 ? oldItems[pi] : null;
         if (pi >= 0) used.add(pi);
@@ -957,7 +961,7 @@
           (record.item && record.time && typeof record.signature === 'string'))));
       const baseline = loadBaseline(date);
       if (baseline) {
-        const entries = preparationEntries(baseline);
+        const entries = preparationEntries(baseline, true);
         Object.entries(baseline.patients).forEach(([pid, patient]) => {
           const active = entries.filter((entry) => entry.pid === pid && !entry.time.cancelled && !entry.item.conditional);
           if (!valid[patientReadyKey(pid)] && active.length && active.every((entry) => valid[entry.id])) {
@@ -1021,24 +1025,39 @@
     dilution: item.dilution || null, note: item.note, instruction: item.instruction,
     conditional: item.conditional, cancelled: !!time.cancelled || removed,
   });
-  const preparationEntries = (snapshot) => {
+  // 준비 기록 번호: [환자, 약, 시간, 순번]. 같은 약이 같은 시간에 여러 줄이면 순번으로 나눈다.
+  // keep이면 기준 목록에 저장해 둔 번호를 그대로 쓰고, 번호가 없거나 맞지 않는 칸만 빈 순번을 붙인다.
+  const preparationEntries = (snapshot, keep = false) => {
     const entries = [];
+    const fits = (id, pid, item, time) => {
+      try { const [p, m, k] = JSON.parse(id); return p === pid && m === item.match && k === timeKey(time); } catch (_) { return false; }
+    };
     Object.entries(snapshot.patients).forEach(([pid, patient]) => {
+      const taken = new Set();
+      if (keep) patient.items.forEach((item) => item.times.forEach((time) => {
+        if (typeof time.preparationId === 'string' && fits(time.preparationId, pid, item, time) && !taken.has(time.preparationId)) taken.add(time.preparationId);
+        else delete time.preparationId;
+      }));
       const counts = new Map();
       patient.items.forEach((item) => item.times.forEach((time) => {
-        const base = JSON.stringify([pid, item.match, timeKey(time)]);
-        const ordinal = counts.get(base) || 0;
-        counts.set(base, ordinal + 1);
-        const id = JSON.stringify([pid, item.match, timeKey(time), ordinal]);
+        let id = keep ? time.preparationId : undefined;
+        if (!id) {
+          const base = JSON.stringify([pid, item.match, timeKey(time)]);
+          let ordinal = counts.get(base) || 0;
+          while (taken.has(JSON.stringify([pid, item.match, timeKey(time), ordinal]))) ordinal += 1;
+          counts.set(base, ordinal + 1);
+          id = JSON.stringify([pid, item.match, timeKey(time), ordinal]);
+          taken.add(id);
+        }
         time.preparationId = id;
         entries.push({ id, pid, patient, item, time, signature: preparationSignature(item, time) });
       }));
     });
     return entries;
   };
-  const filterInjectionSnapshot = (snapshot, selectedTime) => {
+  const filterInjectionSnapshot = (snapshot, selectedTime, keep = false) => {
     const copy = JSON.parse(JSON.stringify(snapshot));
-    preparationEntries(copy);
+    preparationEntries(copy, keep);
     Object.entries(copy.patients).forEach(([pid, patient]) => {
       patient.items = patient.items.map((item) => ({ ...item,
         times: item.times.filter((time) => !selectedTime || timeKey(time) === selectedTime),
@@ -1046,6 +1065,48 @@
       if (!patient.items.length) delete copy.patients[pid];
     });
     return copy;
+  };
+  // 같은 약이 여러 줄일 때 한 줄을 지우면 남은 줄의 순번이 당겨져 지운 줄 번호와 겹친다.
+  // 그러면 지운 줄의 [정리 완료]·[변경 확인]이 남은 줄 기록을 건드려 눌러도 바뀌지 않았다.
+  // 기준 목록 줄과 짝지은 현재 줄은 기준 목록 번호를 물려받고, 새 줄은 기준 목록에 없는 번호를 쓴다.
+  const pairPreviousItem = (oldItems, used, item) => {
+    let index = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match && sameItem(candidate, item));
+    if (index < 0) index = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match);
+    if (index >= 0) used.add(index);
+    return index >= 0 ? oldItems[index] : null;
+  };
+  const alignPreparationIds = (current, previous) => {
+    Object.entries(current.patients).forEach(([pid, patient]) => {
+      const oldItems = previous.patients[pid]?.items || [];
+      const taken = new Set(oldItems.flatMap((item) => item.times.map((time) => time.preparationId)).filter(Boolean));
+      const assigned = new Set();
+      const used = new Set();
+      const pending = [];
+      patient.items.forEach((item) => {
+        if (!item.times.length) return;
+        const prior = pairPreviousItem(oldItems, used, item);
+        item.times.forEach((time) => {
+          const same = prior?.times.find((old) => old.preparationId && timeKey(old) === timeKey(time) && !assigned.has(old.preparationId));
+          if (same) { time.preparationId = same.preparationId; assigned.add(same.preparationId); }
+          else pending.push({ item, time });
+        });
+      });
+      pending.forEach(({ item, time }) => {
+        let id = time.preparationId;
+        for (let ordinal = 0; !id || taken.has(id) || assigned.has(id); ordinal += 1) {
+          id = JSON.stringify([pid, item.match, timeKey(time), ordinal]);
+        }
+        time.preparationId = id;
+        assigned.add(id);
+      });
+    });
+    return current;
+  };
+  // 기준 목록을 저장할 때 맞춘 준비 번호도 함께 적어 다음 비교에서도 같은 번호를 쓰게 한다.
+  const alignedBaseline = (snapshot, previousSnapshot) => {
+    const copy = JSON.parse(JSON.stringify(snapshot));
+    preparationEntries(copy);
+    return previousSnapshot ? alignPreparationIds(copy, filterInjectionSnapshot(previousSnapshot, '', true)) : copy;
   };
   const readyAmount = (item) => {
     const calc = item.calculation;
@@ -1075,9 +1136,9 @@
   };
   function injectionDisplay(sections, selectedTime, records, completedChanges = {}) {
     const selected = selectionList(selectedTime);
-    const current = filterInjectionSnapshot(sections.snapshot, '');
-    const previous = filterInjectionSnapshot(sections.previousSnapshot, '');
-    const entries = new Map(preparationEntries(current).map((entry) => [entry.id, entry]));
+    const previous = filterInjectionSnapshot(sections.previousSnapshot, '', true);
+    const current = alignPreparationIds(filterInjectionSnapshot(sections.snapshot, ''), previous);
+    const entries = new Map(preparationEntries(current, true).map((entry) => [entry.id, entry]));
     // 아직 확인하지 않은 삭제만 복원한다. 기록은 재추가 여부를 비교할 때도 사용한다.
     Object.entries(records).forEach(([id, record]) => {
       if (record.completed) return;
@@ -1097,7 +1158,7 @@
       });
       return snapshot;
     };
-    const compared = compareSnapshot(select(current), select(previous), sections.states);
+    const compared = compareSnapshot(select(current), select(previous), sections.states, true);
     const display = [{ ...sections[0], groups: compared.normal }];
     if (compared.cond.length) display.push({ heading: '조건부', groups: compared.cond });
     const observations = new Map();
@@ -1686,7 +1747,7 @@
       '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
       '<span class="vsp-brand">VETSYNC</span>' +
       '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.6</span>' +
+      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.7</span>' +
       '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
       '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
       '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';
@@ -2319,11 +2380,12 @@
         const records = loadReady(date);
         const fresh = injectionDisplay(sections, '', records);
         const next = acknowledgePrepared(fresh, records);
-        if (!saveInjectionReview(date, sections.snapshot, next)) {
+        const baseline = alignedBaseline(sections.snapshot, sections.previousSnapshot);
+        if (!saveInjectionReview(date, baseline, next)) {
           storageAlert('변경 확인을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
           return;
         }
-        sections.previousSnapshot = JSON.parse(JSON.stringify(sections.snapshot));
+        sections.previousSnapshot = baseline;
         sections.firstCheck = false;
         refreshInjectionComparison(sections);
         paint(id, sections);

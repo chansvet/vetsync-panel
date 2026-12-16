@@ -5,7 +5,7 @@ const vm = require('vm');
 let source = fs.readFileSync('vetsync-panel.src.js', 'utf8');
 source = source.replace(
   "  if (!location.hostname.endsWith('vetsync4.vetu1.com')) {\n    alert('VetSync 화면에서 눌러주세요.');\n  } else if (window.__VETSYNC_BUTTON) {\n    mountButton();\n    // 화면이 다시 그려지면서 버튼이 사라질 수 있으므로 주기적으로 확인한다\n    setInterval(mountButton, 3000);\n  } else {\n    open();\n  }",
-  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, togglePatientReady, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady, prunePanelStorage, writeReviewStorage, storageUsage, resetMemosForDay, saveMemo, memoFor };'
+  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, togglePatientReady, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady, prunePanelStorage, writeReviewStorage, storageUsage, resetMemosForDay, saveMemo, memoFor, alignedBaseline };'
 );
 const context = {};
 vm.createContext(context);
@@ -657,6 +657,41 @@ assert.match(context.__test.asText([{ heading: '주사', groups: [{ title: '뽀�
   assert.strictEqual(context.__test.memoFor(saved, { pid: 'p9', sortName: '초코' }), null);
   assert.strictEqual(context.__test.memoFor(saved, { pid: 'p8', sortName: '누구' }).text, '금식');
   assert.strictEqual(context.__test.memoFor(saved, { pid: 'p7', sortName: '마리' }), null);
+}
+
+// 같은 약이 두 줄(Cef 2mpk, Cef 1mpk)일 때 한 줄을 지우면 남은 줄 순번이 당겨져 지운 줄 번호와 겹쳤다.
+// 그래서 지운 줄의 [정리 완료]가 체크되지 않고 [변경 확인]을 눌러도 줄이 남았다.
+{
+  const T = context.__test;
+  const cef = (dose, hours) => item('Cef', dose, 'IV', hours.map((h) => ['오늘', h, h]), { calculation: { volume: .5, text: dose } });
+  const before = { checkedAt: '2026-10-07T06:00:00Z', patients: { two: patient('two', false, [cef('2mpk', [9, 13, 17]), cef('1mpk', [13, 17, 9])]) } };
+  const after = { checkedAt: '2026-10-07T08:00:00Z', patients: { two: patient('two', false, [cef('1mpk', [13, 17, 9])]) } };
+  const sectionsFor = (now, base) => { const s = [{ heading: '주사', groups: [] }]; s.snapshot = now; s.previousSnapshot = base; s.states = {}; return s; };
+  const first = T.injectionDisplay(sectionsFor(before, before), '', {});
+  let records = T.togglePatientReady({}, 'two', [], true, first.entries.values(), before.patients.two);
+  const sections = sectionsFor(after, before);
+  const confirmIds = (recs, checks = {}, sel = '') => Array.from(T.render(T.injectionDisplay(sections, sel, recs, checks).display, 'inj')
+    .matchAll(/data-ready-confirm="([^"]+)"/g), (m) => JSON.parse(decodeURIComponent(m[1])));
+  const view = T.injectionDisplay(sections, '', records);
+  // 남은 1mpk 줄은 바뀐 게 없으니 지운 2mpk 줄만 [정리 완료] 대상이다.
+  assert.deepStrictEqual(confirmIds(records).map((ids) => ids.length), [3]);
+  const removedIds = confirmIds(records)[0];
+  assert.ok(removedIds.every((id) => !view.entries.has(id)));
+  const checks = T.setChangeReady(T.injectionDisplay(sections, '', records, {}), {}, removedIds, true);
+  assert.match(T.render(T.injectionDisplay(sections, '', records, checks).display, 'inj'), /data-change-prepared="[^"]+"[^>]+checked/);
+  const acked = T.acknowledgePrepared(T.injectionDisplay(sections, '', records), records, removedIds);
+  assert.strictEqual(confirmIds(acked).length, 0);
+  // 시간을 골라 본 상태에서도 [변경 확인]이 그 시간 줄을 지운다.
+  const sel = ['오늘|13'];
+  const selIds = confirmIds(records, {}, sel);
+  assert.strictEqual(selIds.length, 1);
+  assert.strictEqual(confirmIds(T.acknowledgePrepared(T.injectionDisplay(sections, sel, records), records, selIds[0]), {}, sel).length, 0);
+  // 전체 확인 뒤 저장한 기준 목록으로 다시 비교해도 남은 1mpk 줄이 지워진 것처럼 되살아나지 않는다.
+  const base = T.alignedBaseline(after, before);
+  const all = T.acknowledgePrepared(T.injectionDisplay(sections, '', records), records);
+  const html = T.render(T.injectionDisplay(sectionsFor(after, base), '', all).display, 'inj');
+  assert.doesNotMatch(html, /data-ready-confirm|data-change-prepared/);
+  assert.match(html, /data-patient-ready="two" checked/);
 }
 
 context.__test.yesterdayWeights('2026-09-12', ['previous-weight']).then((weights) => {

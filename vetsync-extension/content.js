@@ -1810,7 +1810,7 @@ JSON.stringify(a.calculation) === JSON.stringify(b.calculation) &&
 (a.dilution?.label || '') === (b.dilution?.label || '') &&
 a.note === b.note && a.instruction === b.instruction &&
 a.times.map(timeStateKey).join(',') === b.times.map(timeStateKey).join(',');
-function compareSnapshot(current, previous, states) {
+function compareSnapshot(current, previous, states, byId = false) {
 const normal = [], cond = [];
 let events = 0;
 let changedPatients = 0;
@@ -1842,7 +1842,10 @@ const oldItems = old ? old.items : [];
 const used = new Set();
 const lines = [], conds = [], lineItems = [], condItems = [];
 currentItems.forEach((item) => {
-let pi = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match && sameItem(candidate, item));
+const ids = byId ? new Set(item.times.map((time) => time.preparationId).filter(Boolean)) : null;
+let pi = ids && ids.size ? oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match &&
+candidate.times.some((time) => ids.has(time.preparationId))) : -1;
+if (pi < 0) pi = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match && sameItem(candidate, item));
 if (pi < 0) pi = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match);
 const prev = pi >= 0 ? oldItems[pi] : null;
 if (pi >= 0) used.add(pi);
@@ -1934,7 +1937,7 @@ record && record.pid && record.patient && (record.completed === true ||
 (record.item && record.time && typeof record.signature === 'string'))));
 const baseline = loadBaseline(date);
 if (baseline) {
-const entries = preparationEntries(baseline);
+const entries = preparationEntries(baseline, true);
 Object.entries(baseline.patients).forEach(([pid, patient]) => {
 const active = entries.filter((entry) => entry.pid === pid && !entry.time.cancelled && !entry.item.conditional);
 if (!valid[patientReadyKey(pid)] && active.length && active.every((entry) => valid[entry.id])) {
@@ -1996,24 +1999,37 @@ calculationText: item.calculation?.text || '', doseConflict: item.doseConflict |
 dilution: item.dilution || null, note: item.note, instruction: item.instruction,
 conditional: item.conditional, cancelled: !!time.cancelled || removed,
 });
-const preparationEntries = (snapshot) => {
+const preparationEntries = (snapshot, keep = false) => {
 const entries = [];
+const fits = (id, pid, item, time) => {
+try { const [p, m, k] = JSON.parse(id); return p === pid && m === item.match && k === timeKey(time); } catch (_) { return false; }
+};
 Object.entries(snapshot.patients).forEach(([pid, patient]) => {
+const taken = new Set();
+if (keep) patient.items.forEach((item) => item.times.forEach((time) => {
+if (typeof time.preparationId === 'string' && fits(time.preparationId, pid, item, time) && !taken.has(time.preparationId)) taken.add(time.preparationId);
+else delete time.preparationId;
+}));
 const counts = new Map();
 patient.items.forEach((item) => item.times.forEach((time) => {
+let id = keep ? time.preparationId : undefined;
+if (!id) {
 const base = JSON.stringify([pid, item.match, timeKey(time)]);
-const ordinal = counts.get(base) || 0;
+let ordinal = counts.get(base) || 0;
+while (taken.has(JSON.stringify([pid, item.match, timeKey(time), ordinal]))) ordinal += 1;
 counts.set(base, ordinal + 1);
-const id = JSON.stringify([pid, item.match, timeKey(time), ordinal]);
+id = JSON.stringify([pid, item.match, timeKey(time), ordinal]);
+taken.add(id);
+}
 time.preparationId = id;
 entries.push({ id, pid, patient, item, time, signature: preparationSignature(item, time) });
 }));
 });
 return entries;
 };
-const filterInjectionSnapshot = (snapshot, selectedTime) => {
+const filterInjectionSnapshot = (snapshot, selectedTime, keep = false) => {
 const copy = JSON.parse(JSON.stringify(snapshot));
-preparationEntries(copy);
+preparationEntries(copy, keep);
 Object.entries(copy.patients).forEach(([pid, patient]) => {
 patient.items = patient.items.map((item) => ({ ...item,
 times: item.times.filter((time) => !selectedTime || timeKey(time) === selectedTime),
@@ -2021,6 +2037,44 @@ times: item.times.filter((time) => !selectedTime || timeKey(time) === selectedTi
 if (!patient.items.length) delete copy.patients[pid];
 });
 return copy;
+};
+const pairPreviousItem = (oldItems, used, item) => {
+let index = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match && sameItem(candidate, item));
+if (index < 0) index = oldItems.findIndex((candidate, i) => !used.has(i) && candidate.match === item.match);
+if (index >= 0) used.add(index);
+return index >= 0 ? oldItems[index] : null;
+};
+const alignPreparationIds = (current, previous) => {
+Object.entries(current.patients).forEach(([pid, patient]) => {
+const oldItems = previous.patients[pid]?.items || [];
+const taken = new Set(oldItems.flatMap((item) => item.times.map((time) => time.preparationId)).filter(Boolean));
+const assigned = new Set();
+const used = new Set();
+const pending = [];
+patient.items.forEach((item) => {
+if (!item.times.length) return;
+const prior = pairPreviousItem(oldItems, used, item);
+item.times.forEach((time) => {
+const same = prior?.times.find((old) => old.preparationId && timeKey(old) === timeKey(time) && !assigned.has(old.preparationId));
+if (same) { time.preparationId = same.preparationId; assigned.add(same.preparationId); }
+else pending.push({ item, time });
+});
+});
+pending.forEach(({ item, time }) => {
+let id = time.preparationId;
+for (let ordinal = 0; !id || taken.has(id) || assigned.has(id); ordinal += 1) {
+id = JSON.stringify([pid, item.match, timeKey(time), ordinal]);
+}
+time.preparationId = id;
+assigned.add(id);
+});
+});
+return current;
+};
+const alignedBaseline = (snapshot, previousSnapshot) => {
+const copy = JSON.parse(JSON.stringify(snapshot));
+preparationEntries(copy);
+return previousSnapshot ? alignPreparationIds(copy, filterInjectionSnapshot(previousSnapshot, '', true)) : copy;
 };
 const readyAmount = (item) => {
 const calc = item.calculation;
@@ -2050,9 +2104,9 @@ return next;
 };
 function injectionDisplay(sections, selectedTime, records, completedChanges = {}) {
 const selected = selectionList(selectedTime);
-const current = filterInjectionSnapshot(sections.snapshot, '');
-const previous = filterInjectionSnapshot(sections.previousSnapshot, '');
-const entries = new Map(preparationEntries(current).map((entry) => [entry.id, entry]));
+const previous = filterInjectionSnapshot(sections.previousSnapshot, '', true);
+const current = alignPreparationIds(filterInjectionSnapshot(sections.snapshot, ''), previous);
+const entries = new Map(preparationEntries(current, true).map((entry) => [entry.id, entry]));
 Object.entries(records).forEach(([id, record]) => {
 if (record.completed) return;
 if (entries.has(id)) return;
@@ -2071,7 +2125,7 @@ if (!patient.items.length) delete snapshot.patients[pid];
 });
 return snapshot;
 };
-const compared = compareSnapshot(select(current), select(previous), sections.states);
+const compared = compareSnapshot(select(current), select(previous), sections.states, true);
 const display = [{ ...sections[0], groups: compared.normal }];
 if (compared.cond.length) display.push({ heading: '조건부', groups: compared.cond });
 const observations = new Map();
@@ -2639,7 +2693,7 @@ box.innerHTML =
 '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
 '<span class="vsp-brand">VETSYNC</span>' +
 '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-'<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.6</span>' +
+'<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.7</span>' +
 '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
 '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
 '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';
@@ -3269,11 +3323,12 @@ if (accept) accept.onclick = () => {
 const records = loadReady(date);
 const fresh = injectionDisplay(sections, '', records);
 const next = acknowledgePrepared(fresh, records);
-if (!saveInjectionReview(date, sections.snapshot, next)) {
+const baseline = alignedBaseline(sections.snapshot, sections.previousSnapshot);
+if (!saveInjectionReview(date, baseline, next)) {
 storageAlert('변경 확인을 저장하지 못했습니다. 브라우저 저장 공간을 확인해주세요.');
 return;
 }
-sections.previousSnapshot = JSON.parse(JSON.stringify(sections.snapshot));
+sections.previousSnapshot = baseline;
 sections.firstCheck = false;
 refreshInjectionComparison(sections);
 paint(id, sections);
