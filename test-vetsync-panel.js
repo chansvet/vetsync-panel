@@ -5,7 +5,7 @@ const vm = require('vm');
 let source = fs.readFileSync('vetsync-panel.src.js', 'utf8');
 source = source.replace(
   "  if (!location.hostname.endsWith('vetsync4.vetu1.com')) {\n    alert('VetSync 화면에서 눌러주세요.');\n  } else if (window.__VETSYNC_BUTTON) {\n    mountButton();\n    // 화면이 다시 그려지면서 버튼이 사라질 수 있으므로 주기적으로 확인한다\n    setInterval(mountButton, 3000);\n  } else {\n    open();\n  }",
-  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, togglePatientReady, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady, prunePanelStorage, writeReviewStorage, storageUsage, resetMemosForDay, saveMemo };'
+  '  globalThis.__test = { compareSnapshot, render, asText, rawItem, toHtml, patientTitleHtml, sortSections, latestWeight, yesterdayWeights, unextendedBloodRows, cache, pickInj, checkedTime, breedOf, flkValues, calculateFlk, ampuleNeeds, preparationSignature, preparationEntries, filterInjectionSnapshot, injectionDisplay, togglePatientReady, acknowledgePrepared, saveInjectionReview, undoInjectionReview, redoInjectionReview, loadReviewHistory, loadReviewState, setChangeReady, prunePanelStorage, writeReviewStorage, storageUsage, resetMemosForDay, saveMemo, memoFor };'
 );
 const context = {};
 vm.createContext(context);
@@ -626,21 +626,37 @@ assert.match(context.__test.asText([{ heading: '주사', groups: [{ title: '뽀�
   assert.ok(context.__test.undoInjectionReview(today));
 }
 
-// 그날 첫 확인 때 전날 인계 메모를 한 번만 비운다. 다시 확인해도 오늘 쓴 메모는 남는다.
+// 그날 처음 확인할 때 전날 이전 인계 메모만 한 번 지운다. 오늘 쓴 메모는 남는다.
 {
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dayOf = (d) => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  const now = new Date();
+  const today = dayOf(now);
+  const yesterdayAt = new Date(now.getTime() - 26 * 3600 * 1000).toISOString();
   const store = new Map([['hospital-context', JSON.stringify({ state: { hospitalId: 7 } })]]);
   context.localStorage = { get length() { return store.size; }, key: (i) => [...store.keys()][i] ?? null,
     getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-  assert.ok(context.__test.saveMemo('p1', '밤새 구토 2회'));
-  assert.ok(context.__test.saveMemo('p2', '아침 채혈'));
-  assert.strictEqual(context.__test.resetMemosForDay('2026-12-16'), 2);
-  assert.strictEqual(store.get('vetsync-handoff-memo-v1:7'), undefined);
-  assert.strictEqual(store.get('vetsync-handoff-memo-reset-v1:7'), '2026-12-16');
-  assert.ok(context.__test.saveMemo('p1', '오늘 메모'));
-  assert.strictEqual(context.__test.resetMemosForDay('2026-12-16'), 0);
+  assert.ok(context.__test.saveMemo('p1', '오늘 메모', '마리'));
+  const memos = JSON.parse(store.get('vetsync-handoff-memo-v1:7'));
+  memos.old1 = { text: '5시만', at: yesterdayAt, name: '쪼코' };
+  memos.old2 = { text: '아침 채혈', at: yesterdayAt };
+  store.set('vetsync-handoff-memo-v1:7', JSON.stringify(memos));
+  // 예전 버전으로 이미 첫 확인을 했어도(기준 목록이 있어도) 그날 처음 보면 정리한다.
+  assert.strictEqual(context.__test.resetMemosForDay(today), 2);
+  assert.deepStrictEqual(Object.keys(JSON.parse(store.get('vetsync-handoff-memo-v1:7'))), ['p1']);
+  assert.strictEqual(store.get('vetsync-handoff-memo-reset-v1:7'), today);
+  assert.strictEqual(context.__test.resetMemosForDay(today), 0);
   assert.match(store.get('vetsync-handoff-memo-v1:7'), /오늘 메모/);
-  assert.strictEqual(context.__test.resetMemosForDay('2026-12-17'), 1);
+  // 다음 날이 되면 오늘 메모도 지운다.
+  const tomorrow = dayOf(new Date(now.getTime() + 26 * 3600 * 1000));
+  assert.strictEqual(context.__test.resetMemosForDay(tomorrow), 1);
   assert.strictEqual(store.get('vetsync-handoff-memo-v1:7'), undefined);
+  // 메모는 적은 환자 이름과 다른 환자에게 보이지 않는다(이름 없는 예전 메모는 그대로 보인다).
+  const saved = { p9: { text: '5시만', at: now.toISOString(), name: '마리' }, p8: { text: '금식', at: now.toISOString() } };
+  assert.strictEqual(context.__test.memoFor(saved, { pid: 'p9', sortName: '마리' }).text, '5시만');
+  assert.strictEqual(context.__test.memoFor(saved, { pid: 'p9', sortName: '초코' }), null);
+  assert.strictEqual(context.__test.memoFor(saved, { pid: 'p8', sortName: '누구' }).text, '금식');
+  assert.strictEqual(context.__test.memoFor(saved, { pid: 'p7', sortName: '마리' }), null);
 }
 
 context.__test.yesterdayWeights('2026-09-12', ['previous-weight']).then((weights) => {

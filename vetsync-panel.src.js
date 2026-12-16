@@ -918,19 +918,31 @@
         memo && typeof memo.text === 'string' && memo.text && new Date(memo.at).getTime() > limit));
     } catch (_) { return {}; }
   };
-  const saveMemo = (pid, text) => {
+  // 메모에 환자 이름도 같이 적어 두고, 이름이 다른 환자에게는 보이지 않게 한다.
+  const saveMemo = (pid, text, name = '') => {
     const memos = loadMemos();
-    if (String(text).trim()) memos[pid] = { text: String(text), at: new Date().toISOString() };
+    if (String(text).trim()) memos[pid] = { text: String(text), at: new Date().toISOString(), ...(name ? { name: String(name) } : {}) };
     else delete memos[pid];
     return storageSet(memoKey(), JSON.stringify(memos)) ? memos[pid] || null : false;
   };
-  // 그날 첫 확인(기준 목록을 처음 저장할 때) 전날까지의 인계 메모를 비운다. 비운 날짜를 따로 적어 하루에 한 번만 비운다.
+  // 그날 주사 탭을 처음 확인할 때 전날 이전에 쓴 인계 메모를 지운다. 오늘 쓴 메모는 남긴다.
+  // 비운 날짜를 따로 적어 하루에 한 번만 정리한다. 기준 목록이 이미 있어도(예전 버전으로 먼저 확인한 날) 정리한다.
   const memoResetKey = () => 'vetsync-handoff-memo-reset-v1:' + currentHospitalId();
   const resetMemosForDay = (date) => {
     try { if (localStorage.getItem(memoResetKey()) === date) return 0; } catch (_) { return 0; }
-    const count = Object.keys(loadMemos()).length;
-    if (!writeReviewStorage([[memoKey(), null], [memoResetKey(), date]])) return 0;
+    const memos = loadMemos();
+    const kept = Object.fromEntries(Object.entries(memos).filter(([, memo]) => {
+      const at = new Date(memo.at);
+      return !Number.isNaN(at.getTime()) && ymd(at) >= date;
+    }));
+    const count = Object.keys(memos).length - Object.keys(kept).length;
+    if (!writeReviewStorage([[memoKey(), Object.keys(kept).length ? JSON.stringify(kept) : null], [memoResetKey(), date]])) return 0;
     return count;
+  };
+  const memoFor = (memos, group) => {
+    const memo = memos[group.pid];
+    if (!memo) return null;
+    return memo.name && group.sortName && memo.name !== group.sortName ? null : memo;
   };
   const preparationArchiveKey = (date) => 'vetsync-preparation-archive-v1:' + currentHospitalId() + ':' + date;
   const loadPreparationArchive = (date) => {
@@ -1431,11 +1443,8 @@
     const snapshot = makeSnapshot(rows);
     let previous = loadBaseline(date);
     const firstCheck = !previous;
-    let memosCleared = 0;
-    if (!previous) {
-      if (saveBaseline(date, snapshot)) memosCleared = resetMemosForDay(date);
-      previous = snapshot;
-    }
+    if (!previous) { saveBaseline(date, snapshot); previous = snapshot; }
+    const memosCleared = resetMemosForDay(date);
     const g = compareSnapshot(snapshot, previous, states);
     const out = [{ heading: date + ' 17시 ~ ' + next + ' 15시 주사', groups: g.normal }];
     out[0].reviewNote = firstCheck ? '현재 확인 ' + checkedTime(snapshot.checkedAt) :
@@ -1581,7 +1590,7 @@
       (changeBadge(g, '변경') ? ' <span class="vsp-updated-tag" style="display:inline-block;white-space:nowrap;padding:0 5px;border:1px solid #f59e0b;border-radius:3px;background:#fffbeb;color:#92400e;font-size:12px;font-weight:800">[' + esc(changeBadge(g, '변경')) + ']</span>' : '') +
       (g.preparedTimes ? ' <b class="vsp-partial-ready" style="display:inline-block;white-space:nowrap;padding:0 6px;border:1px solid #93c5fd;border-radius:4px;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:800;line-height:18px">' +
         esc(g.preparedTimes + ' 것만 뽑음') + '</b>' : '') + '</div>' : '') +
-      (showMemo ? '<div class="vsp-memo-row" style="margin:2px 0 4px"><textarea data-patient-memo="' + encodeURIComponent(g.pid) + '" rows="1" placeholder="인계 메모" aria-label="' +
+      (showMemo ? '<div class="vsp-memo-row" style="margin:2px 0 4px"><textarea data-patient-memo="' + encodeURIComponent(g.pid) + '" rows="1" autocomplete="off" placeholder="인계 메모" aria-label="' +
         esc(g.sortName + ' 인계 메모') + '" style="box-sizing:border-box;width:100%;min-height:32px;padding:5px 8px;border:1px solid #cbd5e1;border-radius:4px;background:#fffef5;color:#111827;font:500 14px/1.4 system-ui;resize:vertical">' +
         esc(g.memo) + '</textarea>' + (g.memoAt ? '<span class="vsp-memo-time" style="display:block;font-size:11px;color:#64748b">' + esc(g.memoAt + ' 저장') + '</span>' : '') + '</div>' : '') +
       g.body.map((b, index) => '<div class="vsp-treatment' + ((g.rowPrepared ? g.rowPrepared[index] : g.prepared) && !g.preparationChanged?.[index] ? ' vsp-treatment-prepared' : '') + '" style="padding:' + (index ? '6px' : '5px') + ' 0 ' + (injectionView ? '3px' : '5px') + ';font-size:15px;font-weight:500;line-height:1.5;' +
@@ -1677,7 +1686,7 @@
       '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
       '<span class="vsp-brand">VETSYNC</span>' +
       '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.5</span>' +
+      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.6</span>' +
       '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
       '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
       '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';
@@ -2120,8 +2129,9 @@
       if (view) {
         const memos = loadMemos();
         view.display.forEach((section) => section.groups.forEach((group) => {
-          group.memo = memos[group.pid]?.text || '';
-          group.memoAt = memos[group.pid]?.at ? checkedTime(memos[group.pid].at) : '';
+          const memo = memoFor(memos, group);
+          group.memo = memo?.text || '';
+          group.memoAt = memo?.at ? checkedTime(memo.at) : '';
         }));
       }
       const ordered = sortSections(view ? view.display : sections, sortMode);
@@ -2157,9 +2167,10 @@
       const selectedNote = view && selectedInjectionTimes.length ?
         '<div class="vsp-time-note" role="status" style="margin:6px 0;padding:6px 10px;border-radius:4px;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700">' +
         esc(keyTimesText(selectedInjectionTimes) + ' 주사만 보는 중 · 체크하면 이 시간 것만 뽑은 것으로 기록') + '</div>' : '';
-      const firstCheck = id === 'inj' && sections.firstCheck ?
+      const firstCheck = id === 'inj' && (sections.firstCheck || sections.memosCleared) ?
         '<div class="vsp-first-check" style="margin:0 -16px;padding:8px 16px;background:#ecfdf5;border-bottom:1px solid #a7f3d0;color:#065f46;font-weight:700">' +
-        '오늘 첫 확인 · 기준 목록 저장됨' + (sections.memosCleared ? ' · 전날 인계 메모 ' + sections.memosCleared + '개 비움' : '') + '</div>' : '';
+        [sections.firstCheck ? '오늘 첫 확인 · 기준 목록 저장됨' : '', sections.memosCleared ? '전날 인계 메모 ' + sections.memosCleared + '개 비움' : '']
+          .filter(Boolean).join(' · ') + '</div>' : '';
       const changes = id === 'inj' && changedPatientIds.size ?
         '<div class="vsp-changebar" style="margin:0 -16px;padding:10px 16px;background:#f8fafc;border-bottom:1px solid #cbd5e1;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
         '<strong style="color:#92400e">[변경] ' + changedPatientIds.size + '명</strong><span style="flex:1"></span>' +
@@ -2220,7 +2231,9 @@
         grow();
         area.addEventListener('input', () => {
           grow();
-          const saved = saveMemo(decodeURIComponent(area.dataset.patientMemo), area.value);
+          const memoPid = decodeURIComponent(area.dataset.patientMemo);
+          const owner = ordered.flatMap((section) => section.groups).find((group) => group.pid === memoPid);
+          const saved = saveMemo(memoPid, area.value, owner?.sortName || '');
           const stamp = area.parentNode.querySelector('.vsp-memo-time');
           if (saved === false) { if (stamp) stamp.textContent = '저장 실패 · 브라우저 저장 공간 확인'; return; }
           if (saved && stamp) stamp.textContent = checkedTime(saved.at) + ' 저장';
