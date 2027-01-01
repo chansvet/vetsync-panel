@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VetSync 처치표 자동 열기
 // @namespace    https://github.com/chansvet
-// @version      2.7.10
+// @version      2.7.11
 // @description  VetSync 화면에 채혈·주사 목록 버튼을 추가합니다. 조회만 하고 차트는 수정하지 않습니다.
 // @match        https://vetsync4.vetu1.com/*
 // @run-at       document-start
@@ -1169,9 +1169,9 @@
     const NEXT = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
     const ACTIVE = ['PLANNED', 'COMPLETED', 'IN_PROGRESS'];
     const CANCELLED_CELL = ['SKIPPED', 'CANCELLED'];
-    const LAB = /혈검|혈액검사|도말|가스|전해질|케톤|\bketones?\b|\bBHB\b|신4|신장\s*4종|간4|간\s*4종|간이혈당|\bCBC\b|\bCRP\b|\bSAA\b|\bfSAA\b|\bSDMA\b|\bTnI\b|\bCPL\b|\bfPL\b|\bFPL\b|\bPCV\b|\bCK\b|\bChem\d*\b|\bgas\b|\blyte\b|\bTBIL\b|\bT\.?bil\b|\bBUN\b|\bCrea\b|\bALT\b|\bALP\b|\bALB\b|\bphos\b|\bTP\s*\/\s*A\w*\b|\bLactate\b/i;
+    const LAB = /혈검|혈액검사|도말|가스|전해질|케톤|\bketones?\b|\bBHB\b|신4|신장\s*4종|간4|간\s*4종|간이혈당|\bCBC\b|\bCRP\b|\bSAA\b|\bfSAA\b|\bSDMA\b|\bTnI\b|\bCPL\b|\bfPL\b|\bFPL\b|\bPCV\b|\bCK\b|\bChem\d*\b|\bgas\b|\blyte\b|\bTBIL\b|\bT\.?bil\b|\bBUN\b|\bCrea\b|\bALT\b|\bALP\b|\bALB\b|\bphos\b|\bTP\s*\/\s*A\w*\b|\bLactate\b|\blac\b|\bglu\b|응고계|\ba?PTT\b|\bNH3\b|\bD-?dimer\b|\bcortisol\b|\bpro-?BNP\b|항체가/i;
     const NOT_LAB = /혈압|항혈전|고혈압|이뇨|수혈|요배양|요검사|뇨검사|요카|초음파|방사선|조직검사|항감테|내복|아이스팩|음수|배뇨|배변|CRI|스푼|산소|O2\s*supply/i;
-    const ELECTROLYTE = /전해질|가스|\bgas\b|\blyte\b/i;
+    const ELECTROLYTE = /전해질|가스|가전(?!제품)|\bgas\b|\blyte\b/i;
     const HANDLING = /팔|앞다리|뒷다리|후지|전지|경정맥|채혈|지혈|각각|나비침|희석|냉장/;
     const KNOWN = /SAM\s*\d|\bSAM\b|설밤|\bfamo\w*|파모|\bmaro\w*|세레니아|cerenia|\bmero\w*|메로페넴|\bmarbo\w*|마보|\benro\w*|\bcefa\w*|\bcepha\w*|cefotaxime|convenia|\bdalte\w*|\bdatle\w*|tramadol|트라마돌|\btra\s*\d|vit\.?\s?k|비타민k|\bmelo\w*|dexa\w*|덱사|ondansetron|\bondan\w*|온단세트론|파노퀠|브렌다|\bfuza\w*|calcium\s*gluconate|칼슘글루코네이트|칼슘글루콘산|\bfuro\w*|퓨로세마이드|라식스|\bbuto\w*|부토르파놀|부토파놀|carprofen|tranexamic|\bTXA\b|amoxi\w*|clinda\w*|클린다마이신|훌그램|\bgent\w*|\bpds\b|prednisolone|프레드|solu|glyco\w*|호의주|타우린|iron\s*dextran|hydroxocobalamin|cobalamin|G-?csf|\bDPO\b|romiplostim|로미플로스팀|프로롱갈|중탄산나트륨|NaHCO3|\besome\w*|eosmeprazol\w*|omeprazol\w*|오메프라졸|\bchl\w*phenir\w*|클로르페니라민|\bleve\s*\d|levetiracetam|pheno\s*\d|phenobarbital|\bmeto\b/i;
     const HYDROXOCOBALAMIN = /hydro(?:xo)?cobalamin|\bcobalamine?\b|코발라민|\bB12\b|비타민\s*B12/i;
@@ -1292,7 +1292,7 @@
     const isLabAtDraw = (row) => {
     const name = (row.displayName || '').trim();
     if (/바로\s*박\s*체크|바로박|barovac|hemovac/i.test(name)) return false;
-    return (LAB.test(name) || /혈액형\s*검사|^채혈\s*[:：]/.test(name)) && !NOT_LAB.test(name) &&
+    return (LAB.test(name) || /혈액형\s*검사|^채혈\s*[:：]/.test(name)) && (/혈검|혈액검사/.test(name) || !NOT_LAB.test(name)) &&
     (row.cells || []).some((cell) => cell.hourSlot === DRAW_HOUR && ACTIVE.includes(cell.status));
     };
     const admitted = (chart, detail, date, hour) => {
@@ -1378,11 +1378,11 @@
     const noteOf = (row) => {
     const notes = [];
     if (row.instructionText) notes.push(row.instructionText.trim());
-    const parts = String(row.displayName || '').replace(/^\s*채혈\s*[:：]\s*/, '').split(/[,/()[\]{}]/).map((s) => s.trim()).filter(Boolean);
+    const parts = String(row.displayName || '').replace(/^\s*채혈\s*[:：]\s*/, '').split(/[,/()[\]{}]|\s[-–—]\s/).map((s) => s.trim()).filter(Boolean);
     notes.push(...parts.filter((p) => HANDLING.test(p)));
     (row.cells || [])
     .filter((cell) => cell.hourSlot === DRAW_HOUR)
-    .flatMap((cell) => cell.resultSlots || [])
+    .flatMap((cell) => [...(cell.resultSlots || []), { value: cell.cautionText }])
     .map((slot) => typeof slot.value === 'string' ? slot.value.trim() : '')
     .filter(Boolean)
     .forEach((value) => notes.push(value));
@@ -1391,7 +1391,8 @@
     const labNameOf = (row) => {
     const raw = String(row.displayName || '').replace(/^\s*채혈\s*[:：]\s*/, '');
     const kept = raw.split(/\s*(?:\/|\s[-–—]\s)\s*/)
-    .map((part) => part.trim()).filter((part) => part && !(HANDLING.test(part) && !LAB.test(part))).join(' / ');
+    .map((part) => part.trim()).filter((part) => part && !(HANDLING.test(part) && !LAB.test(part))).join(' / ')
+    .replace(/\bTP \/ (?=alb)/ig, 'TP/');
     return kept || raw.trim();
     };
     const breedOf = (patient = {}) => {
@@ -2794,7 +2795,7 @@
     '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
     '<span class="vsp-brand">VETSYNC</span>' +
     '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.10</span>' +
+    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.11</span>' +
     '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
     '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
     '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';

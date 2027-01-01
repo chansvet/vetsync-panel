@@ -6,11 +6,11 @@ const vm = require('vm');
 let source = fs.readFileSync('vetsync-panel.src.js', 'utf8');
 const tail = /\n  if \(!location\.hostname\.endsWith\('vetsync4\.vetu1\.com'\)\) \{[\s\S]*?\n  \}\n\}\)\(\);\s*$/;
 assert.match(source, tail, '실행부를 찾지 못했다');
-source = source.replace(tail, '\n  globalThis.__r = { isInjection, isLabAtDraw, labNameOf, noteOf, parseDrug };\n})();\n');
+source = source.replace(tail, '\n  globalThis.__r = { isInjection, isLabAtDraw, labNameOf, noteOf, parseDrug, ELECTROLYTE };\n})();\n');
 const context = { location: { href: 'https://vetsync4.vetu1.com/', hostname: 'vetsync4.vetu1.com' } };
 vm.createContext(context);
 vm.runInContext(source, context);
-const { isInjection, isLabAtDraw, labNameOf, noteOf, parseDrug } = context.__r;
+const { isInjection, isLabAtDraw, labNameOf, noteOf, parseDrug, ELECTROLYTE } = context.__r;
 const lab = (name) => isLabAtDraw({ displayName: name, cells: [{ hourSlot: 9, status: 'PLANNED' }] });
 
 // 주사로 잡아야 하는 것
@@ -74,5 +74,16 @@ assert.match(volume('dalteparin 150mpk sc'), /단위 확인/);
 ['esome iv', 'dexa iv', 'butor', 'DPO sc'].forEach((n) => assert.strictEqual(volume(n), '용량 확인 필요', n));
 ['pds 0.5', '코발라민 0.2ml', '훌그램 10mpk'].forEach((n) => assert.ok(isInjection(n), '주사여야 함: ' + n));
 ['atropine 0.02mpk iv', '아트로핀 0.02mpk sc', 'pds 0.5 PO', 'PDS 1T'].forEach((n) => assert.ok(!isInjection(n), '주사가 아님: ' + n));
+
+// 2027-01-01 채혈 점검
+['라인 + 혈검(CBC, 가전, 12종, CRP) + 수액연결', '혈검 (CRP) 후 산소방', 'NH3', '응고계', 'D-dimer', '항체가검사 (sst tube 4개 받아주세요), crp']
+  .forEach((n) => assert.ok(lab(n), '채혈이어야 함: ' + n));
+['혈당 (Libre)', 'BG(리브레)', '요배양 확인', '채혈부위 아이스팩', 'Lactulose 2ml', '20% glucose', '복부초음파']
+  .forEach((n) => assert.ok(!lab(n), '채혈 목록이 아님: ' + n));
+assert.ok(ELECTROLYTE.test('라인 + 혈검(CBC, 가전, 12종, CRP) + 수액연결'));
+assert.strictEqual(labNameOf({ displayName: '혈검 : saa, 경정맥 lac, glu / 양쪽 후지 glu, lac' }), '혈검 : saa, 경정맥 lac, glu / 양쪽 후지 glu, lac');
+assert.strictEqual(labNameOf({ displayName: '혈검(CBC, TP/ALB, 혈액도말) - 지혈오래' }), '혈검(CBC, TP/ALB, 혈액도말)');
+assert.strictEqual(noteOf({ displayName: '혈검: cbc,Tbil - 지혈 오래**' }), '지혈 오래**');
+assert.strictEqual(noteOf({ displayName: '혈검 (CBC)', cells: [{ hourSlot: 9, cautionText: '왼쪽 앞다리 금지' }] }), '왼쪽 앞다리 금지');
 
 console.log('recognition ok');
