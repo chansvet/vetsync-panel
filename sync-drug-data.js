@@ -9,6 +9,15 @@ const exported = records.filter((drug) => !drug.combo && !drug.tab);
 for (const drug of [
   { name: 'Cefotaxime', dose: null, conc: 200, sc: false, note: '' },
   { name: 'Amikacin', dose: null, conc: 125, sc: false, note: '' },
+  // 2027-01-01 사용자가 알려준 병원 제품 역가. 기본 용량은 정하지 않았으므로 차트에 적힌 용량으로만 계산한다.
+  { name: 'Esomeprazole', dose: null, conc: 10, sc: false, note: '' },
+  { name: 'Dexamethasone', dose: null, conc: 5, sc: false, note: '' },
+  { name: 'Phenobarbital', dose: null, conc: 100, sc: false, note: '' },
+  { name: 'Fuzapladib', dose: null, conc: 4, sc: false, note: '' },
+  { name: 'DPO', dose: null, conc: 0.04, unit: 'ug', concentrationLabel: '40 µg/mL', sc: true, note: '' },
+  { name: 'Iron dextran', dose: null, conc: 100, sc: false, note: '프로롱갈' },
+  { name: 'Butorphanol', dose: null, conc: 1, sc: false, note: '' },
+  { name: 'PDS', dose: null, conc: 10, sc: true, note: '' },
 ]) {
   const index = exported.findIndex((record) => record.name === drug.name);
   if (index >= 0) exported[index] = { ...exported[index], conc: drug.conc };

@@ -5,7 +5,7 @@ const createDoseEngine = (drugs) => {
     ['SAM', '유니설암', '설밤'], ['Famotidine', 'famo', '파모', '모틴'],
     ['Maropitant', 'maro', 'marpitant', 'cerenia', '세레니아'], ['Enrofloxacin', 'enro', '바이트릴'],
     ['Vitamin K', 'vit k', 'vit k1', 'vitamin k1', 'vit k am', '비타민k'], ['Metoclopramide', 'meto', '메토클로프라미드', '메토클로프라마이드', '메토'],
-    ['Cefazolin', 'cefa'], ['Ondansetron', 'ondan', '온단세트론'],
+    ['Cefazolin', 'cefa', 'cepha', '세파졸린'], ['Ondansetron', 'ondan', '온단세트론'],
     ['Omeprazole', 'omeprazol', '오메프라졸'], ['Carprofen'],
     ['Marbofloxacin', 'marbo', '마보', 'marbocyl'], ['Tramadol', 'tra', '트라마돌'],
     ['Tranexamic acid', 'tranexamic', 'TXA', '트라넥삼산'], ['Dalteparin', 'dalte', 'datle'],
@@ -16,6 +16,14 @@ const createDoseEngine = (drugs) => {
     ['Meloxicam', 'melo'], ['Meropenem', 'mero', 'mereopenem', '메로페넴'],
     ['Furosemide', 'furo', '퓨로세마이드', '라식스'],
     ['Cefotaxime', 'cefotaxim', '세포탁심'], ['Amikacin', '아미카신'],
+    ['Esomeprazole', 'esome', 'esomeprazol', 'eosmeprazole', '에소메프라졸', '에소메'],
+    ['Dexamethasone', 'dexa', '덱사', '덱사메타손'],
+    ['Phenobarbital', 'pheno', '페노바비탈', '페노바르비탈'],
+    ['Fuzapladib', 'fuza', 'fuzafladib', 'fuzapladip', '브렌다'],
+    ['DPO', 'darbepoetin', '네스프', '다베포에틴'],
+    ['Iron dextran', '프로롱갈'],
+    ['Butorphanol', 'butor', 'buto', '부토파놀', '부토르파놀'],
+    ['PDS', 'prednisolone', '프레드니솔론'],
   ];
   const byAlias = new Map();
   aliases.forEach(([name, ...other]) => {
