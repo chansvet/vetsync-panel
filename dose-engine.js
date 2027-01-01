@@ -3,19 +3,19 @@ const createDoseEngine = (drugs) => {
   const normalize = (s) => String(s || '').toLowerCase().replace(/[\s._-]+/g, '');
   const aliases = [
     ['SAM', '유니설암', '설밤'], ['Famotidine', 'famo', '파모', '모틴'],
-    ['Maropitant', 'maro', 'cerenia', '세레니아'], ['Enrofloxacin', 'enro', '바이트릴'],
+    ['Maropitant', 'maro', 'marpitant', 'cerenia', '세레니아'], ['Enrofloxacin', 'enro', '바이트릴'],
     ['Vitamin K', 'vit k', 'vit k1', 'vitamin k1', 'vit k am', '비타민k'], ['Metoclopramide', 'meto', '메토클로프라미드', '메토클로프라마이드', '메토'],
     ['Cefazolin', 'cefa'], ['Ondansetron', 'ondan', '온단세트론'],
-    ['Omeprazole', '오메프라졸'], ['Carprofen'],
+    ['Omeprazole', 'omeprazol', '오메프라졸'], ['Carprofen'],
     ['Marbofloxacin', 'marbo', '마보', 'marbocyl'], ['Tramadol', 'tra', '트라마돌'],
-    ['Tranexamic acid', 'TXA', '트라넥삼산'], ['Dalteparin', 'dalte', 'datle'],
+    ['Tranexamic acid', 'tranexamic', 'TXA', '트라넥삼산'], ['Dalteparin', 'dalte', 'datle'],
     ['G-CSF', 'g-csf', 'gcsf', '류코스팀'],
-    ['Hydroxocobalamin', 'hydroxo', 'hydrocobalamin', 'cobalamin', 'B12', '비타민B12'],
+    ['Hydroxocobalamin', 'hydroxo', 'hydrocobalamin', 'cobalamin', 'cobalamine', '코발라민', 'B12', '비타민B12'],
     ['Levetiracetam', 'leve'],
-    ['Chlorpheniramine', 'chloropheniramine', 'chlorpeniramine', '클로르페니라민'],
+    ['Chlorpheniramine', 'chlorpheniramin', 'chlropheniramine', 'chloropheniramine', 'chlorpeniramine', '클로르페니라민'],
     ['Meloxicam', 'melo'], ['Meropenem', 'mero', 'mereopenem', '메로페넴'],
     ['Furosemide', 'furo', '퓨로세마이드', '라식스'],
-    ['Cefotaxime', '세포탁심'], ['Amikacin', '아미카신'],
+    ['Cefotaxime', 'cefotaxim', '세포탁심'], ['Amikacin', '아미카신'],
   ];
   const byAlias = new Map();
   aliases.forEach(([name, ...other]) => {
@@ -24,7 +24,7 @@ const createDoseEngine = (drugs) => {
   });
   // 차트에 앰플 표시(am, amp)가 약물명 뒤에 붙어도 같은 약물로 찾는다. 예: "vit k am"
   const find = (name) => byAlias.get(normalize(name)) ||
-    byAlias.get(normalize(String(name || '').replace(/\s+(?:am|amp|ampule|ampoule|앰플)\.?$/i, '')));
+    byAlias.get(normalize(String(name || '').replace(/\s+(?:am|pm|amp|ampule|ampoule|앰플)\.?$/i, '')));
   const concentrations = new Map();
   const getConcentration = (name) => {
     const drug = find(name);
@@ -78,7 +78,7 @@ if (!drug && !dose) return fail('용량·역가 확인 필요');
     const manualConc = Number(overrides.concentration || savedConc?.value);
     const manualUnit = Number(overrides.concentration) > 0 ? overrides.concentrationUnit || '' : savedConc?.unit || '';
 if (manualConc > 0 && !manualUnit) return fail('역가 단위 확인 필요');
-if (!drug && !(manualConc > 0)) return fail('역가 미등록');
+if (!drug && !(manualConc > 0) && unit !== 'mL') return fail('역가 미등록');
     const drugUnit = drug && (drug.unit || 'mg');
     const massUnitPair = ['mg', 'ug'].includes(unit) && ['mg', 'ug'].includes(manualUnit);
     if (unit !== 'mL' && manualUnit && unit !== manualUnit && !massUnitPair) return fail('단위 확인 필요');

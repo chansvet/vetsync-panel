@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VetSync 처치표 자동 열기
 // @namespace    https://github.com/chansvet
-// @version      2.7.7
+// @version      2.7.8
 // @description  VetSync 화면에 채혈·주사 목록 버튼을 추가합니다. 조회만 하고 차트는 수정하지 않습니다.
 // @match        https://vetsync4.vetu1.com/*
 // @run-at       document-start
@@ -29,19 +29,19 @@
     const normalize = (s) => String(s || '').toLowerCase().replace(/[\s._-]+/g, '');
     const aliases = [
     ['SAM', '유니설암', '설밤'], ['Famotidine', 'famo', '파모', '모틴'],
-    ['Maropitant', 'maro', 'cerenia', '세레니아'], ['Enrofloxacin', 'enro', '바이트릴'],
+    ['Maropitant', 'maro', 'marpitant', 'cerenia', '세레니아'], ['Enrofloxacin', 'enro', '바이트릴'],
     ['Vitamin K', 'vit k', 'vit k1', 'vitamin k1', 'vit k am', '비타민k'], ['Metoclopramide', 'meto', '메토클로프라미드', '메토클로프라마이드', '메토'],
     ['Cefazolin', 'cefa'], ['Ondansetron', 'ondan', '온단세트론'],
-    ['Omeprazole', '오메프라졸'], ['Carprofen'],
+    ['Omeprazole', 'omeprazol', '오메프라졸'], ['Carprofen'],
     ['Marbofloxacin', 'marbo', '마보', 'marbocyl'], ['Tramadol', 'tra', '트라마돌'],
-    ['Tranexamic acid', 'TXA', '트라넥삼산'], ['Dalteparin', 'dalte', 'datle'],
+    ['Tranexamic acid', 'tranexamic', 'TXA', '트라넥삼산'], ['Dalteparin', 'dalte', 'datle'],
     ['G-CSF', 'g-csf', 'gcsf', '류코스팀'],
-    ['Hydroxocobalamin', 'hydroxo', 'hydrocobalamin', 'cobalamin', 'B12', '비타민B12'],
+    ['Hydroxocobalamin', 'hydroxo', 'hydrocobalamin', 'cobalamin', 'cobalamine', '코발라민', 'B12', '비타민B12'],
     ['Levetiracetam', 'leve'],
-    ['Chlorpheniramine', 'chloropheniramine', 'chlorpeniramine', '클로르페니라민'],
+    ['Chlorpheniramine', 'chlorpheniramin', 'chlropheniramine', 'chloropheniramine', 'chlorpeniramine', '클로르페니라민'],
     ['Meloxicam', 'melo'], ['Meropenem', 'mero', 'mereopenem', '메로페넴'],
     ['Furosemide', 'furo', '퓨로세마이드', '라식스'],
-    ['Cefotaxime', '세포탁심'], ['Amikacin', '아미카신'],
+    ['Cefotaxime', 'cefotaxim', '세포탁심'], ['Amikacin', '아미카신'],
     ];
     const byAlias = new Map();
     aliases.forEach(([name, ...other]) => {
@@ -49,7 +49,7 @@
     if (record) [name, ...other].forEach((a) => byAlias.set(normalize(a), { ...record, name }));
     });
     const find = (name) => byAlias.get(normalize(name)) ||
-    byAlias.get(normalize(String(name || '').replace(/\s+(?:am|amp|ampule|ampoule|앰플)\.?$/i, '')));
+    byAlias.get(normalize(String(name || '').replace(/\s+(?:am|pm|amp|ampule|ampoule|앰플)\.?$/i, '')));
     const concentrations = new Map();
     const getConcentration = (name) => {
     const drug = find(name);
@@ -102,7 +102,7 @@
     const manualConc = Number(overrides.concentration || savedConc?.value);
     const manualUnit = Number(overrides.concentration) > 0 ? overrides.concentrationUnit || '' : savedConc?.unit || '';
     if (manualConc > 0 && !manualUnit) return fail('역가 단위 확인 필요');
-    if (!drug && !(manualConc > 0)) return fail('역가 미등록');
+    if (!drug && !(manualConc > 0) && unit !== 'mL') return fail('역가 미등록');
     const drugUnit = drug && (drug.unit || 'mg');
     const massUnitPair = ['mg', 'ug'].includes(unit) && ['mg', 'ug'].includes(manualUnit);
     if (unit !== 'mL' && manualUnit && unit !== manualUnit && !massUnitPair) return fail('단위 확인 필요');
@@ -1098,11 +1098,11 @@
     const NOT_LAB = /혈압|항혈전|고혈압|이뇨|수혈|요배양|요검사|뇨검사|요카|초음파|방사선|조직검사|항감테|내복|아이스팩|음수|배뇨|배변|CRI|스푼|산소|O2\s*supply/i;
     const ELECTROLYTE = /전해질|가스|\bgas\b|\blyte\b/i;
     const HANDLING = /팔|앞다리|뒷다리|후지|전지|경정맥|채혈|지혈|각각|나비침|희석|냉장/;
-    const KNOWN = /SAM\s*\d|\bSAM\b|설밤|\bfamo\w*|파모|\bmaro\w*|세레니아|cerenia|\bmero\w*|메로페넴|\bmarbo\w*|마보|\benro\w*|\bcefa\w*|\bcepha\w*|cefotaxime|convenia|\bdalte\w*|\bdatle\w*|tramadol|트라마돌|\btra\s*\d|vit\.?\s?k|비타민k|\bmelo\w*|dexa\w*|덱사|ondansetron|\bondan\w*|온단세트론|파노퀠|브렌다|fuzapladib|calcium\s*gluconate|칼슘글루코네이트|칼슘글루콘산|\bfuro\w*|퓨로세마이드|라식스|butor\w*|carprofen|tranexamic|\bTXA\b|amoxi\w*|clinda\w*|\bgent\w*|prednisolone|프레드|solu|atropine|glyco\w*|호의주|타우린|iron\s*dextran|hydroxocobalamin|cobalamin|G-?csf|\bDPO\b|romiplostim|로미플로스팀|프로롱갈|중탄산나트륨|esomeprazol\w*|eosmeprazol\w*|omeprazol\w*|오메프라졸|chlor\w*phenir\w*|클로르페니라민|\bleve\s*\d|levetiracetam|pheno\s*\d|phenobarbital|\bmeto\b/i;
+    const KNOWN = /SAM\s*\d|\bSAM\b|설밤|\bfamo\w*|파모|\bmaro\w*|세레니아|cerenia|\bmero\w*|메로페넴|\bmarbo\w*|마보|\benro\w*|\bcefa\w*|\bcepha\w*|cefotaxime|convenia|\bdalte\w*|\bdatle\w*|tramadol|트라마돌|\btra\s*\d|vit\.?\s?k|비타민k|\bmelo\w*|dexa\w*|덱사|ondansetron|\bondan\w*|온단세트론|파노퀠|브렌다|\bfuza\w*|calcium\s*gluconate|칼슘글루코네이트|칼슘글루콘산|\bfuro\w*|퓨로세마이드|라식스|\bbuto\w*|부토르파놀|부토파놀|carprofen|tranexamic|\bTXA\b|amoxi\w*|clinda\w*|\bgent\w*|prednisolone|프레드|solu|atropine|glyco\w*|호의주|타우린|iron\s*dextran|hydroxocobalamin|cobalamin|G-?csf|\bDPO\b|romiplostim|로미플로스팀|프로롱갈|중탄산나트륨|NaHCO3|\besome\w*|eosmeprazol\w*|omeprazol\w*|오메프라졸|\bchl\w*phenir\w*|클로르페니라민|\bleve\s*\d|levetiracetam|pheno\s*\d|phenobarbital|\bmeto\b/i;
     const HYDROXOCOBALAMIN = /hydro(?:xo)?cobalamin|\bcobalamin\b|\bB12\b|비타민\s*B12/i;
     const LEVETIRACETAM = /\bleve(?:tiracetam)?\b/i;
     const ROUTE = /(?:^|[^a-z])(iv|sc|im)(?![a-z])/i;
-    const SKIP = /metro\s*\d|metronidazol\w*|\bmetro\b|메트로|후라시닐|인슐린|insulin|슐린|glargine|글라진|란투스|lantus|프로진크|\bPZI\b|vetsulin|humulin|휴물린|novolin|노보믹스|노보래피드|mannitol|만니톨|\bNAC\b|acetylcystein\w*|20\s*%\s*dex|\bH[HS]S\b|고장성|hypertonic|20\s*%\s*포도당|포도당\s*20\s*%|피하수액|\bPPN\b|\bTPN\b/i;
+    const SKIP = /metro\s*\d|metronidazol\w*|\bmetro\b|메트로|후라시닐|인슐린|insulin|슐린|glargine|글라진|란투스|lantus|프로진크|\bPZI\b|vetsulin|humulin|휴물린|novolin|노보믹스|노보래피드|mannitol|만니톨|\bNAC\b|acetylcystein\w*|20\s*%\s*(?:dex|glucose)|(?:dextrose|glucose)\s*20\s*%|\bH[HS]S\b|고장성|hypertonic|20\s*%\s*포도당|포도당\s*20\s*%|피하수액|\bPPN\b|\bTPN\b/i;
     const PROC = /medetomidine|dexmed|midazolam|\bmida\b|미다졸람|local\s*injection|펫소좀|propofol|alfaxa|ketamine|zoletil|xylazine|럼푼|마취|vincristine|vinblastine|doxorubicin|cyclophosphamide|carboplatin|cisplatin|lomustine|chlorambucil|cytarabine|asparaginase|mitoxantrone|toceranib|빈크리스틴|독소루비신|항암/i;
     const NONAME = /^(추가\s*)?(스테로이드약?|이뇨제|식욕촉진제|식촉제?|심장약|추가약|입원약\s*\d*|항혈전제|안정제|진정제|내복약|po제|간보호제|인흡착제|처방약|기타약|안약|영양제|항생제|진통제|소염제|항히스타민제|위장약|변비약|식후약|아침약|저녁약|\d+번약(\s*\+\s*\d+번약)*|퇴원약)(\s*PO)?$/i;
     const ORAL = /\bpo\b|po제|내복|경구|\d\s*[Tt]\b|\btab\b|캡슐|\bcap\b|시럽|스멕타|레나메진|인흡착제|간보호제|안정제|가바|갑상선약|알약|비오플|봉지|\d\s*알\b|\d\s*정\b|아조딜/i;
@@ -1416,6 +1416,7 @@
     function parseDrug(name) {
     let s = (name || '').trim();
     s = s.replace(/(\d(?:\.\d+)?)\s*mp\b/ig, '$1mpk').replace(/units?\s*\/\s*kg\b/ig, 'U/kg');
+    s = s.replace(/(\d\s*(?:mg|ug|mcg|ml|iu|u)\s*\/\s*)k\b/ig, '$1kg').replace(/(\/\s*kg)\s*\/\s*day\b/ig, '$1');
     const notes = [];
     const frequency = frequencyFrom(s);
     s = s.replace(/\b(?:s\.?i\.?d|b\.?i\.?d|t\.?i\.?d|q\.?i\.?d)\b\.?|\bq\s*(?:6|8|12|24)\s*h\b|(?:하루|1일)\s*[1-4]\s*회/ig, ' ').replace(/\(\s*\)/g, ' ');
@@ -1428,7 +1429,8 @@
     const m = s.match(re);
     if (m) { notes.push(m[0].replace(/[()]/g, '').trim()); s = s.replace(re, ' '); }
     };
-    pull(/\(([^)]*)\)/); pull(/\bfor\s+\d+\s*m(?:in)?\b/i); pull(/\d+\s*분(?:\s*(?:이상|동안|에\s*걸쳐))?/);
+    pull(/^[^,/]*?\d+\s*(?:이상|이하)\s*시\s+(?=\S)/); pull(/^처치\s*전\s+(?=\S)/);
+    pull(/\(([^)]*)\)/); pull(/\bfor\s+\d+\s*m(?:in)?\b/i); pull(/\b\d+\s*min\b/i); pull(/\d+\s*분(?:\s*(?:이상|동안|에\s*걸쳐))?/);
     pull(/\bbolus\b/i); pull(/천천히|\bslow(?:ly)?\b/i); pull(/\bsid\b|\bbid\b|\btid\b|\bqid\b|\bq\d+h\b/i);
     let route = '';
     const r = s.match(ROUTE);
@@ -2717,7 +2719,7 @@
     '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
     '<span class="vsp-brand">VETSYNC</span>' +
     '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.7</span>' +
+    '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.8</span>' +
     '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
     '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
     '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';

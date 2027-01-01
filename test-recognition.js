@@ -6,11 +6,11 @@ const vm = require('vm');
 let source = fs.readFileSync('vetsync-panel.src.js', 'utf8');
 const tail = /\n  if \(!location\.hostname\.endsWith\('vetsync4\.vetu1\.com'\)\) \{[\s\S]*?\n  \}\n\}\)\(\);\s*$/;
 assert.match(source, tail, '실행부를 찾지 못했다');
-source = source.replace(tail, '\n  globalThis.__r = { isInjection, isLabAtDraw, labNameOf, noteOf };\n})();\n');
+source = source.replace(tail, '\n  globalThis.__r = { isInjection, isLabAtDraw, labNameOf, noteOf, parseDrug };\n})();\n');
 const context = { location: { href: 'https://vetsync4.vetu1.com/', hostname: 'vetsync4.vetu1.com' } };
 vm.createContext(context);
 vm.runInContext(source, context);
-const { isInjection, isLabAtDraw, labNameOf, noteOf } = context.__r;
+const { isInjection, isLabAtDraw, labNameOf, noteOf, parseDrug } = context.__r;
 const lab = (name) => isLabAtDraw({ displayName: name, cells: [{ hourSlot: 9, status: 'PLANNED' }] });
 
 // 주사로 잡아야 하는 것
@@ -37,5 +37,26 @@ assert.strictEqual(labNameOf(maxRow), '혈검 (CRP, CBC)');
 assert.match(noteOf(maxRow), /지혈/);
 assert.strictEqual(labNameOf({ displayName: '혈검 CBC CRP/지혈오래' }), '혈검 CBC CRP');
 assert.strictEqual(labNameOf({ displayName: 'CBC 팔 채혈, 지혈 오래' }), 'CBC 팔 채혈, 지혈 오래');
+
+// 2026-12-11 ~ 2027-01-02 점검에서 나온 표기
+['처치전 buto 0.2 mpk', 'buto 0.1mpk IV prn', 'Esome 1', 'Fuzafladib 0.4mpk', 'fuzapladip 0.61ml',
+  'chlropheniramine 0.2', 'NaHCO3 2.5ml slowly', 'Chlorpheniramine 0.2']
+  .forEach((n) => assert.ok(isInjection(n), '주사여야 함: ' + n));
+['dextrose 20% 6ml slow iv', 'dextrose 20% 6ml slow iv (PRN)', '20% glucose', 'Metro 15', '도부타민', '볼루벤 50ml',
+  'tranexamic 10 속도:6/ total 18']
+  .forEach((n) => assert.ok(!isInjection(n), '주사가 아님: ' + n));
+
+// 표기가 흔들려도 같은 mL 가 나와야 한다 (5 kg)
+const engine = require('./dose-engine')(require('./drug-defaults.json'));
+const volume = (name) => { const d = parseDrug(name); return engine.calculate(d.drug, d.dose, '5 kg').text; };
+[['maropitant 1mg/k iv', '0.50 mL'], ['maropitant 1mpk iv sid pm', '0.50 mL'], ['marpitant 1mpk iv sid(pm)', '0.50 mL'],
+  ['ondansetron 1mpk IV slowly 20min', '2.50 mL'], ['tranexamic 10', '0.50 mL'], ['omeprazol 1mpk', '0.50 mL'],
+  ['cefotaxim 40mpk iv', '1.00 mL'], ['chlropheniramine 0.2', '0.50 mL'], ['SRR 40이상시 furo 1', '0.50 mL'],
+  ['calcium gluconate 10% 0.5ml/kg slow iv (30min)', '2.50 mL']]
+  .forEach(([name, expected]) => assert.strictEqual(volume(name), expected, name));
+assert.strictEqual(parseDrug('처치전 buto 0.2 mpk').drug, 'buto');
+assert.match(parseDrug('처치전 buto 0.2 mpk').note, /처치전/);
+assert.match(parseDrug('SRR 40이상시 furo 1').note, /SRR 40이상시/);
+assert.strictEqual(parseDrug('Dexamethasone 0.15mg/kg/day iv').drug, 'Dexamethasone');
 
 console.log('recognition ok');
