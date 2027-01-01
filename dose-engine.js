@@ -24,6 +24,7 @@ const createDoseEngine = (drugs) => {
     ['Iron dextran', '프로롱갈'],
     ['Butorphanol', 'butor', 'buto', '부토파놀', '부토르파놀'],
     ['PDS', 'prednisolone', '프레드니솔론'],
+    ['Clindamycin', 'clinda', '클린다마이신', '훌그램'],
   ];
   const byAlias = new Map();
   aliases.forEach(([name, ...other]) => {
@@ -54,6 +55,8 @@ const createDoseEngine = (drugs) => {
     dose = dose.replace(/units?\/kg$/, 'u/kg').replace(/mp$/, 'mpk');
     if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(dose)) dose += 'mpk';
     if (dose.startsWith('.')) dose = '0' + dose;
+    // 달테파린은 IU 로만 처방한다. 차트의 "150ug/kg" 는 IU 오타로 확인받았다. mg 표기는 계속 막는다.
+    if (drug && drug.name === 'Dalteparin') dose = dose.replace(/(?:ug|mcg)\/kg$/, 'iu/kg');
     // Conflicting or additional dosing instructions must not silently use a default.
     if (/용량 불일치/.test(instruction) && !overrides.written) return fail('용량 불일치');
     if (/희석 확인 필요/.test(instruction)) return fail('희석 확인 필요');

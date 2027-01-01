@@ -26,6 +26,7 @@ const aliases = [
 ['Iron dextran', '프로롱갈'],
 ['Butorphanol', 'butor', 'buto', '부토파놀', '부토르파놀'],
 ['PDS', 'prednisolone', '프레드니솔론'],
+['Clindamycin', 'clinda', '클린다마이신', '훌그램'],
 ];
 const byAlias = new Map();
 aliases.forEach(([name, ...other]) => {
@@ -55,6 +56,7 @@ let dose = String(overrides.written || written || '').replace(/\s/g, '').toLower
 dose = dose.replace(/units?\/kg$/, 'u/kg').replace(/mp$/, 'mpk');
 if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(dose)) dose += 'mpk';
 if (dose.startsWith('.')) dose = '0' + dose;
+if (drug && drug.name === 'Dalteparin') dose = dose.replace(/(?:ug|mcg)\/kg$/, 'iu/kg');
 if (/용량 불일치/.test(instruction) && !overrides.written) return fail('용량 불일치');
 if (/희석 확인 필요/.test(instruction)) return fail('희석 확인 필요');
 const instructionWithoutDilution = String(instruction || '')
@@ -327,6 +329,13 @@ const doseEngine = createDoseEngine([
 "conc": 10,
 "sc": true,
 "note": ""
+},
+{
+"name": "Clindamycin",
+"dose": null,
+"conc": 150,
+"sc": false,
+"note": "훌그램 300mg/2mL"
 },
 {
 "name": "Chlorpheniramine",
@@ -1140,7 +1149,7 @@ const LAB = /혈검|혈액검사|도말|가스|전해질|케톤|\bketones?\b|\bB
 const NOT_LAB = /혈압|항혈전|고혈압|이뇨|수혈|요배양|요검사|뇨검사|요카|초음파|방사선|조직검사|항감테|내복|아이스팩|음수|배뇨|배변|CRI|스푼|산소|O2\s*supply/i;
 const ELECTROLYTE = /전해질|가스|\bgas\b|\blyte\b/i;
 const HANDLING = /팔|앞다리|뒷다리|후지|전지|경정맥|채혈|지혈|각각|나비침|희석|냉장/;
-const KNOWN = /SAM\s*\d|\bSAM\b|설밤|\bfamo\w*|파모|\bmaro\w*|세레니아|cerenia|\bmero\w*|메로페넴|\bmarbo\w*|마보|\benro\w*|\bcefa\w*|\bcepha\w*|cefotaxime|convenia|\bdalte\w*|\bdatle\w*|tramadol|트라마돌|\btra\s*\d|vit\.?\s?k|비타민k|\bmelo\w*|dexa\w*|덱사|ondansetron|\bondan\w*|온단세트론|파노퀠|브렌다|\bfuza\w*|calcium\s*gluconate|칼슘글루코네이트|칼슘글루콘산|\bfuro\w*|퓨로세마이드|라식스|\bbuto\w*|부토르파놀|부토파놀|carprofen|tranexamic|\bTXA\b|amoxi\w*|clinda\w*|\bgent\w*|\bpds\b|prednisolone|프레드|solu|glyco\w*|호의주|타우린|iron\s*dextran|hydroxocobalamin|cobalamin|G-?csf|\bDPO\b|romiplostim|로미플로스팀|프로롱갈|중탄산나트륨|NaHCO3|\besome\w*|eosmeprazol\w*|omeprazol\w*|오메프라졸|\bchl\w*phenir\w*|클로르페니라민|\bleve\s*\d|levetiracetam|pheno\s*\d|phenobarbital|\bmeto\b/i;
+const KNOWN = /SAM\s*\d|\bSAM\b|설밤|\bfamo\w*|파모|\bmaro\w*|세레니아|cerenia|\bmero\w*|메로페넴|\bmarbo\w*|마보|\benro\w*|\bcefa\w*|\bcepha\w*|cefotaxime|convenia|\bdalte\w*|\bdatle\w*|tramadol|트라마돌|\btra\s*\d|vit\.?\s?k|비타민k|\bmelo\w*|dexa\w*|덱사|ondansetron|\bondan\w*|온단세트론|파노퀠|브렌다|\bfuza\w*|calcium\s*gluconate|칼슘글루코네이트|칼슘글루콘산|\bfuro\w*|퓨로세마이드|라식스|\bbuto\w*|부토르파놀|부토파놀|carprofen|tranexamic|\bTXA\b|amoxi\w*|clinda\w*|클린다마이신|훌그램|\bgent\w*|\bpds\b|prednisolone|프레드|solu|glyco\w*|호의주|타우린|iron\s*dextran|hydroxocobalamin|cobalamin|G-?csf|\bDPO\b|romiplostim|로미플로스팀|프로롱갈|중탄산나트륨|NaHCO3|\besome\w*|eosmeprazol\w*|omeprazol\w*|오메프라졸|\bchl\w*phenir\w*|클로르페니라민|\bleve\s*\d|levetiracetam|pheno\s*\d|phenobarbital|\bmeto\b/i;
 const HYDROXOCOBALAMIN = /hydro(?:xo)?cobalamin|\bcobalamine?\b|코발라민|\bB12\b|비타민\s*B12/i;
 const LEVETIRACETAM = /\bleve(?:tiracetam)?\b/i;
 const ROUTE = /(?:^|[^a-z])(iv|sc|im)(?![a-z])/i;
@@ -2761,7 +2770,7 @@ box.innerHTML =
 '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
 '<span class="vsp-brand">VETSYNC</span>' +
 '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-'<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.9</span>' +
+'<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.10</span>' +
 '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
 '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
 '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';

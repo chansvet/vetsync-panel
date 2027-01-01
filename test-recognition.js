@@ -65,11 +65,14 @@ assert.strictEqual(parseDrug('Dexamethasone 0.15mg/kg/day iv').drug, 'Dexamethas
   ['DPO 1ug/kg SC', '0.13 mL'], ['DPO 0.8mcg/kg SC', '0.10 mL'], ['DPO 1microgram/kg SC', '0.13 mL'],
   ['Iron dextran 10mpk IM', '0.50 mL'], ['Iron dextran 50mg/cat IM', '0.50 mL'], ['프로롱갈 10mpk IM', '0.50 mL'],
   ['butor 0.2', '1.00 mL'], ['buto 0.1mpk IV prn', '0.50 mL'], ['처치전 buto 0.2 mpk', '1.00 mL'], ['pds 0.5 SC', '0.25 mL'],
+  ['Dalteparin 150ug/kg sc', '0.30 mL'], ['dalteparin 150mcg/kg sc', '0.30 mL'], ['dalte 150IU/kg sc tid', '0.30 mL'],
+  ['Clindamycin 10mpk iv slowly BID', '0.33 mL'], ['훌그램 10mpk iv', '0.33 mL'],
   ['cepha 22', '0.55 mL'], ['Hydroxocobalamin 300ug/cat SC', '0.12 mL']]
   .forEach(([name, expected]) => assert.strictEqual(volume(name), expected, name));
 // 기본 용량이 없는 약은 용량이 안 적혀 있으면 계산하지 않는다
+assert.match(volume('dalteparin 150mpk sc'), /단위 확인/);
 ['esome iv', 'dexa iv', 'butor', 'DPO sc'].forEach((n) => assert.strictEqual(volume(n), '용량 확인 필요', n));
-['pds 0.5', '코발라민 0.2ml'].forEach((n) => assert.ok(isInjection(n), '주사여야 함: ' + n));
+['pds 0.5', '코발라민 0.2ml', '훌그램 10mpk'].forEach((n) => assert.ok(isInjection(n), '주사여야 함: ' + n));
 ['atropine 0.02mpk iv', '아트로핀 0.02mpk sc', 'pds 0.5 PO', 'PDS 1T'].forEach((n) => assert.ok(!isInjection(n), '주사가 아님: ' + n));
 
 console.log('recognition ok');

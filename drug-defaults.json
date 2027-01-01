@@ -216,6 +216,13 @@
     "note": ""
   },
   {
+    "name": "Clindamycin",
+    "dose": null,
+    "conc": 150,
+    "sc": false,
+    "note": "훌그램 300mg/2mL"
+  },
+  {
     "name": "Chlorpheniramine",
     "dose": 0.2,
     "conc": 2,

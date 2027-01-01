@@ -18,6 +18,7 @@ for (const drug of [
   { name: 'Iron dextran', dose: null, conc: 100, sc: false, note: '프로롱갈' },
   { name: 'Butorphanol', dose: null, conc: 1, sc: false, note: '' },
   { name: 'PDS', dose: null, conc: 10, sc: true, note: '' },
+  { name: 'Clindamycin', dose: null, conc: 150, sc: false, note: '훌그램 300mg/2mL' },
 ]) {
   const index = exported.findIndex((record) => record.name === drug.name);
   if (index >= 0) exported[index] = { ...exported[index], conc: drug.conc };
