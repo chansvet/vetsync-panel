@@ -31,7 +31,7 @@
   const CANCELLED_CELL = ['SKIPPED', 'CANCELLED'];
 
   // ---- 채혈 규칙 ----
-  const LAB = /혈검|혈액검사|도말|가스|전해질|케톤|\bketones?\b|\bBHB\b|신4|신장\s*4종|간4|간\s*4종|간이혈당|\bCBC\b|\bCRP\b|\bSAA\b|\bfSAA\b|\bSDMA\b|\bTnI\b|\bCPL\b|\bfPL\b|\bFPL\b|\bPCV\b|\bCK\b|\bChem\d*\b|\bgas\b|\blyte\b|\bTBIL\b|\bT\.?bil\b|\bBUN\b|\bCrea\b|\bALT\b|\bALP\b|\bALB\b|\bphos\b|\bTP\s*\/\s*A\w*\b|\bLactate\b|\blac\b|\bglu\b|응고계|\ba?PTT\b|\bNH3\b|\bD-?dimer\b|\bcortisol\b|\bpro-?BNP\b|항체가/i;
+  const LAB = /혈검|혈액검사|도말|가스|전해질|케톤|\bketones?\b|\bBHB\b|신4|신장\s*4종|간4|간\s*4종|간이혈당|\bCBC\b|\bCRP\b|\bSAA\b|\bfSAA\b|\bSDMA\b|\bTnI\b|\bCPL\b|\bfPL\b|\bFPL\b|\bPCV\b|\bCK\b|\bChem\d*\b|\bgas\b|\blyte\b|\bTBIL\b|\bT\.?bil\b|\bBUN\b|\bCrea\b|\bALT\b|\bALP\b|\bALB\b|\bphos\b|\bTP\s*\/\s*A\w*\b|\bLactate\b|\blac\b|\bglu\b|응고계|\ba?PTT\b|\bNH3\b|\bD-?dimer\b|\bcortisol\b|\bpro-?BNP\b|항체가|혈당|\bBG\b|리브레|\blibre\b/i;
   const NOT_LAB = /혈압|항혈전|고혈압|이뇨|수혈|요배양|요검사|뇨검사|요카|초음파|방사선|조직검사|항감테|내복|아이스팩|음수|배뇨|배변|CRI|스푼|산소|O2\s*supply/i;
   // "가전" 은 가스와 전해질을 줄여 쓴 것이다
   const ELECTROLYTE = /전해질|가스|가전(?!제품)|\bgas\b|\blyte\b/i;
@@ -170,6 +170,8 @@
   const isLabAtDraw = (row) => {
     const name = (row.displayName || '').trim();
     if (/바로\s*박\s*체크|바로박|barovac|hemovac/i.test(name)) return false;
+    // 혈당 측정은 리브레까지 모두 넣는다. "BG<70 시 포도당", "혈당 90이하시 5DS" 는 측정이 아니라 처치 조건이다.
+    if (/^(?:BG|혈당)\s*(?:[<>≤≥]|\d+\s*(?:이상|이하))/i.test(name)) return false;
     // "혈검 + 수액연결" 처럼 다른 처치와 묶인 줄이 통째로 빠지지 않도록 혈검이라고 적힌 줄은 제외 단어를 보지 않는다.
     return (LAB.test(name) || /혈액형\s*검사|^채혈\s*[:：]/.test(name)) && (/혈검|혈액검사/.test(name) || !NOT_LAB.test(name)) &&
       (row.cells || []).some((cell) => cell.hourSlot === DRAW_HOUR && ACTIVE.includes(cell.status));
@@ -1756,7 +1758,7 @@
       '<div class="vsp-header" style="position:sticky;top:0;background:#173b36;color:#fff;padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
       '<span class="vsp-brand">VETSYNC</span>' +
       '<nav class="vsp-tabs" aria-label="목록 선택">' + TABS.map((t) => '<button data-tab="' + t.id + '" aria-current="' + (t.id === 'blood' ? 'page' : 'false') + '" style="font:inherit;font-weight:700;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#fff">' + t.label + '</button>').join('') + '</nav>' +
-      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.11</span>' +
+      '<span class="vsp-header-spacer"></span><span class="vsp-version">2.7.12</span>' +
       '<button id="vsp-copy" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">복사</button>' +
       '<button id="vsp-x" class="vsp-header-action" style="font:inherit;padding:8px 14px;border:0;border-radius:8px;background:rgba(255,255,255,.12);color:#fff">닫기</button>' +
       '</div><div id="vsp-body" class="vsp-body" style="padding:0 16px"><p>불러오는 중…</p></div>';

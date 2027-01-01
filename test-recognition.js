@@ -78,7 +78,9 @@ assert.match(volume('dalteparin 150mpk sc'), /단위 확인/);
 // 2027-01-01 채혈 점검
 ['라인 + 혈검(CBC, 가전, 12종, CRP) + 수액연결', '혈검 (CRP) 후 산소방', 'NH3', '응고계', 'D-dimer', '항체가검사 (sst tube 4개 받아주세요), crp']
   .forEach((n) => assert.ok(lab(n), '채혈이어야 함: ' + n));
-['혈당 (Libre)', 'BG(리브레)', '요배양 확인', '채혈부위 아이스팩', 'Lactulose 2ml', '20% glucose', '복부초음파']
+['혈당 (Libre)', 'BG(리브레)', '혈당(리브레, 초록폰)', '리브레', '혈당', 'BG', '간이 혈당', '혈당/250이상시 R0.5칸']
+  .forEach((n) => assert.ok(lab(n), '혈당도 넣어야 함: ' + n));
+['BG<70 시 20% dextrose 2ml iv', '혈당 90이하시 5DS / 90이상시 HS', '요배양 확인', '채혈부위 아이스팩', 'Lactulose 2ml', '20% glucose', '복부초음파']
   .forEach((n) => assert.ok(!lab(n), '채혈 목록이 아님: ' + n));
 assert.ok(ELECTROLYTE.test('라인 + 혈검(CBC, 가전, 12종, CRP) + 수액연결'));
 assert.strictEqual(labNameOf({ displayName: '혈검 : saa, 경정맥 lac, glu / 양쪽 후지 glu, lac' }), '혈검 : saa, 경정맥 lac, glu / 양쪽 후지 glu, lac');
